@@ -76,5 +76,5 @@ Every dataset is public (NASA Exoplanet Archive, OEIS) and every fetch
 command is in `EXPERIMENTS.md`. The instruments run with `docker compose`.
 The memory server's own README sections live in `MEMORY_SYSTEM_FIXED.md`.
 
-Built by Tommy Berchtold in collaboration with Claude (Anthropic) —
+Built by Tommy Berchenbriter in collaboration with Claude (Anthropic) —
 which, connected to this repo's memory, answers to F3IL.
