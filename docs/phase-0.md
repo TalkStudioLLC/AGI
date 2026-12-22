@@ -38,7 +38,8 @@ Exit gate: **no endpoint without auth.** Check it with `npm run test:gate`.
 
 ## Not verified here
 
-- The image build itself — written and reasoned from FINDINGS.md defect 8, but
-  not run. The Dockerfile's own load check will fail the build if it is wrong.
+- ~~The image build itself.~~ Verified 2026-12-22: the rebuilt image answers an
+  MCP `initialize` handshake over stdio (FINDINGS.md defect 8). Claude Desktop
+  reconnecting was not checked.
 - Whether the previously hard-coded Cloud Run service is publicly reachable.
   If it is still deployed, redeploy it with `F3IL_API_TOKEN` set, or delete it.
