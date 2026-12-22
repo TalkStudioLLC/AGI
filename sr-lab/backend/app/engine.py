@@ -75,8 +75,9 @@ def _maybe_remember_law(run_id, dataset_id, rows):
             type="semantic",
             emotional_weight=round(min(1.0, best["test_r2"]), 3),
             tags=f"sr-lab,law,{dataset_id}",
+            # Count the law only once the bridge confirms the write (defect 4).
+            on_success=lambda: metrics.memory_written(dataset_id),
         )
-        metrics.memory_written(dataset_id)
     except Exception:
         pass
 

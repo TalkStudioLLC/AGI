@@ -43,9 +43,9 @@ that were not what their titles claimed.
 |---|---|---|---|
 | 1 | Concurrent runs segfault the backend and kill the process | backend bug | **open** |
 | 2 | Cumulative counters reset to zero on backend restart | data integrity | **open** (architectural) |
-| 3 | `f3il_tool_errors_total` cannot detect a failed memory write | instrumentation | **open** |
-| 4 | "Verified laws remembered" counts attempts, not writes | instrumentation | **open** (latent) |
-| 5 | `src` label dropped — test traffic indistinguishable from cognition | instrumentation | **open** |
+| 3 | `f3il_tool_errors_total` cannot detect a failed memory write | instrumentation | **fixed in code, not deployed** (2026-12-22) — see "Phase 1 fixes" |
+| 4 | "Verified laws remembered" counts attempts, not writes | instrumentation | **fixed in code, not deployed** (2026-12-22) — see "Phase 1 fixes" |
+| 5 | `src` label dropped — test traffic indistinguishable from cognition | instrumentation | **fixed in code, not deployed** (2026-12-22) — see "Phase 1 fixes" |
 | 6 | Phantom second value on three stat panels | dashboard | **fixed** (v5) |
 | 7 | Duplicate R² bars from ghost pushgateway instances | dashboard | **fixed** (v5) |
 | 8 | Memory MCP server broken by image rebuild (glibc mismatch) | build | **fixed and verified** (2026-12-22) — rebuilt image answers an MCP `initialize` handshake over stdio; evidence in section 8 |
@@ -241,6 +241,24 @@ assess_confidence 1`, which decomposes as
 
 Adding `src` as a label would let the panels separate them.
 
+### Phase 1 fixes for defects 3, 4 and 5 (2026-12-22)
+
+Fixed in code and covered by tests that run against a throwaway database. **Not
+deployed:** the running `sr-lab-memory-api` and `sr-lab-backend` containers
+still use the images built before these changes, so the live dashboard is
+unchanged until both images are rebuilt and the containers recreated.
+
+| Defect | Change | Evidence |
+|---|---|---|
+| 3 | `handleRemember` / `handleRecall` still return a readable message, but mark the result so the tracer records `ok: false` (and set MCP `isError`). The HTTP bridge records a failed `/remember` or `/recall` as `ok: false` too. | `tests/phase1-instrumentation.js`: a `remember` with no content fails at the `NOT NULL` column and is traced `ok: false` with `err` set. |
+| 4 | `memory_client.remember()` takes `on_success`, called only after the bridge answers 2xx; `engine.py` increments `sr_memories_written_total` from it. | `sr-lab/backend/tests/test_memory_client.py`: counted on 201; not counted on 500, 401, bridge down, or bridge disabled. |
+| 5 | `f3il_tool_calls_total`, `f3il_activity_events_total` and `f3il_tool_errors_total` carry `src="desktop"` or `src="bridge"`. | `tests/phase1-instrumentation.js`: one bridge call and two desktop events land under the right labels. |
+
+Not done: the dashboard panels already use `sum(...)`, so they keep working but
+do not yet show the split. `baseline.json` now sums the two expressions that
+would otherwise have returned one series per source. Nothing has been observed
+on the live Prometheus, since nothing was deployed.
+
 ---
 
 ## Corrections to baseline v1.0
@@ -331,9 +349,9 @@ cumulative figures are not a target to aim at.
    section 8.
 1. Serialise SR runs (or pin `n_jobs=1`, or add `psutil`/`procps`) — defect 1.
 2. Scrape the backend directly instead of pushing — defect 2.
-3. Rethrow from `handleRemember` / `handleRecall` inner catches — defect 3.
-4. Increment `sr_memories_written_total` only on a confirmed write — defect 4.
-5. Add a `src` label to the F3!L metrics — defect 5.
+3. ~~Surface failures from `handleRemember` / `handleRecall` — defect 3.~~ Fixed in code 2026-12-22; deploy by rebuilding the memory image.
+4. ~~Increment `sr_memories_written_total` only on a confirmed write — defect 4.~~ Fixed in code 2026-12-22; deploy by rebuilding the backend image.
+5. ~~Add a `src` label to the F3!L metrics — defect 5.~~ Fixed in code 2026-12-22; deploy by rebuilding the memory image, then split the panels by `src`.
 6. Clear the orphaned run rows, then the ghost pushgateway groups (in that order).
 7. Re-capture the active baseline once 1 and 2 are done.
 

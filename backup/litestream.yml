@@ -1,0 +1,20 @@
+# Litestream — continuous replication of memory.db (Phase 1).
+#
+# One replica per database (Litestream 0.5.x). Where it goes is F3IL_REPLICA_URL:
+#   file:///replica/memory.db                       local volume (default; proves the drill)
+#   s3://<bucket>/<path>?endpoint=<account-id>.r2.cloudflarestorage.com&region=auto
+#                                                   Cloudflare R2; credentials come from
+#                                                   LITESTREAM_ACCESS_KEY_ID / LITESTREAM_SECRET_ACCESS_KEY
+#
+# Litestream needs WAL journaling and switches the database to it on first run.
+# Read docs/phase-1.md ("Before you turn it on") before pointing this at the
+# real memory.db.
+
+# Prometheus metrics at /metrics (litestream_* series).
+addr: ":9090"
+
+dbs:
+  - path: ${F3IL_DB_PATH:-/data/memory.db}
+    busy-timeout: 5s
+    replica:
+      url: ${F3IL_REPLICA_URL:-file:///replica/memory.db}

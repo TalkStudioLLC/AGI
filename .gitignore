@@ -80,3 +80,13 @@ __pycache__/
 
 # API bearer token generated at first start (src/utils/auth.js)
 .f3il-token
+
+# SQLite WAL sidecars and Litestream state for memory.db — never publish
+*.db-wal
+*.db-shm
+.*-litestream/
+# Backup status files and sealed snapshots
+.f3il-restore-drill.json
+.f3il-sealed-backup.json
+sealed-backups/
+*.age

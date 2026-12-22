@@ -1,0 +1,67 @@
+# F3IL backup stack (Phase 1). Separate from docker-compose.yml on purpose: it
+# is opt-in, and starting it changes memory.db's journal mode (see
+# docs/phase-1.md, "Before you turn it on").
+#
+#   docker compose -f docker-compose.backup.yml build
+#   docker compose -f docker-compose.backup.yml up -d litestream          # continuous replica
+#   docker compose -f docker-compose.backup.yml run --rm restore-drill    # prove it restores
+#   docker compose -f docker-compose.backup.yml run --rm sealed-backup    # one sealed snapshot
+#   docker compose -f docker-compose.backup.yml --profile nightly up -d   # sealed snapshot every 24 h
+#
+# Settings come from .env (gitignored); see .env.example.
+
+x-backup: &backup
+  build:
+    context: .
+    dockerfile: Dockerfile.backup
+  image: f3il-backup
+
+services:
+  litestream:
+    <<: *backup
+    environment:
+      - F3IL_REPLICA_URL=${F3IL_REPLICA_URL:-file:///replica/memory.db}
+      - LITESTREAM_ACCESS_KEY_ID=${F3IL_R2_ACCESS_KEY_ID:-}
+      - LITESTREAM_SECRET_ACCESS_KEY=${F3IL_R2_SECRET_ACCESS_KEY:-}
+    volumes:
+      - ${F3IL_DATA_DIR:-.}:/data        # the folder that holds memory.db
+      - f3il-replica:/replica            # used only by the default file:// replica
+    ports:
+      - "127.0.0.1:${F3IL_LITESTREAM_METRICS_PORT:-9092}:9090"   # litestream_* metrics
+    restart: unless-stopped
+
+  restore-drill:
+    <<: *backup
+    profiles: ["tools"]
+    command: ["restore-drill.sh"]
+    environment:
+      - F3IL_REPLICA_URL=${F3IL_REPLICA_URL:-file:///replica/memory.db}
+      - LITESTREAM_ACCESS_KEY_ID=${F3IL_R2_ACCESS_KEY_ID:-}
+      - LITESTREAM_SECRET_ACCESS_KEY=${F3IL_R2_SECRET_ACCESS_KEY:-}
+    volumes:
+      - ${F3IL_DATA_DIR:-.}:/data
+      - f3il-replica:/replica:ro
+
+  sealed-backup:
+    <<: *backup
+    profiles: ["tools"]
+    command: ["sealed-backup.sh"]
+    environment:
+      - F3IL_AGE_RECIPIENT=${F3IL_AGE_RECIPIENT:-}
+    volumes:
+      - ${F3IL_DATA_DIR:-.}:/data
+      - ${F3IL_SEALED_HOST_DIR:-./sealed-backups}:/sealed
+
+  sealed-nightly:
+    <<: *backup
+    profiles: ["nightly"]
+    command: ["sh", "-c", "while true; do sealed-backup.sh || true; sleep 86400; done"]
+    environment:
+      - F3IL_AGE_RECIPIENT=${F3IL_AGE_RECIPIENT:-}
+    volumes:
+      - ${F3IL_DATA_DIR:-.}:/data
+      - ${F3IL_SEALED_HOST_DIR:-./sealed-backups}:/sealed
+    restart: unless-stopped
+
+volumes:
+  f3il-replica:

@@ -1,0 +1,20 @@
+# F3IL backup tools — Litestream (continuous replica), sqlite3 and age (sealed
+# snapshot), and the restore drill. Build:
+#   docker compose -f docker-compose.backup.yml build
+#
+# Versions are pinned so a rebuild cannot silently change behaviour (the lesson
+# of FINDINGS.md defect 8). Bump deliberately, then run tests/phase1-gate.sh.
+FROM litestream/litestream:0.5.21 AS litestream
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    sqlite3 age ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=litestream /usr/local/bin/litestream /usr/local/bin/litestream
+COPY backup/litestream.yml /etc/litestream.yml
+COPY scripts/backup/ /usr/local/bin/
+RUN chmod +x /usr/local/bin/*.sh \
+    && litestream version && sqlite3 --version && age --version
+
+ENV F3IL_DB_PATH=/data/memory.db
+CMD ["litestream", "replicate", "-config", "/etc/litestream.yml"]
