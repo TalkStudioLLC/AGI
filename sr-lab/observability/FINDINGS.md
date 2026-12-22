@@ -3,8 +3,9 @@
 **Date:** 2026-08-15
 **Scope:** Grafana dashboard `sr-lab-agi`, its Prometheus feeds, and the code
 that emits them.
-**Status:** closed. Baseline established at v1.2; eight defects found, two fixed.
-One of them — defect 8 — currently has the F3!L MCP integration down.
+**Status:** closed. Baseline established at v1.2; eight defects found, three fixed.
+Defect 8, which had the F3!L MCP integration down, was fixed and verified on
+2026-12-22.
 
 > **Not a pre-registered experiment.** This started as "we have no baseline for
 > these graphs" and became an incident report. Per `TRUTH-PROTOCOL.md` rule 1
@@ -47,7 +48,7 @@ that were not what their titles claimed.
 | 5 | `src` label dropped — test traffic indistinguishable from cognition | instrumentation | **open** |
 | 6 | Phantom second value on three stat panels | dashboard | **fixed** (v5) |
 | 7 | Duplicate R² bars from ghost pushgateway instances | dashboard | **fixed** (v5) |
-| 8 | Memory MCP server broken by image rebuild (glibc mismatch) | build | **fix written, not yet verified** — `Dockerfile.memory` now pins the base, uses `npm ci`, builds sqlite3 from source and fails the build if the binding cannot load (2026-12-22). Stays unverified until the image is rebuilt and an MCP `initialize` handshake succeeds. |
+| 8 | Memory MCP server broken by image rebuild (glibc mismatch) | build | **fixed and verified** (2026-12-22) — rebuilt image answers an MCP `initialize` handshake over stdio; evidence in section 8 |
 
 ### 8. The MCP integration is down — glibc mismatch from the rebuild
 
@@ -91,6 +92,34 @@ capture it before touching anything.
 `npm install --build-from-source` — the toolchain is already in the image);
 pin `sqlite3` to a version whose prebuilds target glibc 2.36; or move the base
 to an image with glibc ≥ 2.38. Not attempted.
+
+**Fixed and verified, 2026-12-22.** `Dockerfile.memory` now pins the base to
+`node:22-bookworm-slim`, installs with `npm ci`, builds `sqlite3` from source
+and fails the build if the binding cannot load. The image was rebuilt
+(`sha256:398ce84d1b8b…`, created `2026-12-22T08:06:46Z`) and driven the way
+Claude Desktop drives it, per `MEMORY_SYSTEM_FIXED.md`:
+
+```
+docker run -i --rm -v "C:\Users\Tom\Documents\GitHub\AGI:/data" agi-memory-server
+```
+
+with `initialize`, `notifications/initialized` and `tools/list` written to
+stdin. Artifacts:
+
+- stderr: `Initializing database at: /data/memory.db` then
+  `Database connected successfully` — the native binding loaded; no
+  `ERR_DLOPEN_FAILED`.
+- `initialize` (id 1) returned
+  `{"protocolVersion":"2024-11-05", …, "serverInfo":{"name":"agi-server","version":"0.1.0"}}`.
+- `tools/list` (id 2) returned the tool list, starting with `remember` and
+  `recall`.
+- The server reported 135 memories (135 embedded) from the mounted database and
+  the process exited 0 when stdin closed.
+
+Not covered by this check: a `tools/call` round trip (nothing was written to
+`memory.db`), and Claude Desktop itself reconnecting — only the handshake it
+performs was reproduced. The operational note above is historical: the
+pre-rebuild container is kept, stopped, as `sr-lab-memory-api-old`.
 
 ### 1. Concurrent runs crash the backend
 
@@ -298,10 +327,8 @@ cumulative figures are not a target to aim at.
 
 ## Open follow-ups
 
-0. **Restore the memory MCP server** — defect 8. Blocks the F3!L integration
-   entirely, and blocks any organic-traffic baseline for that row. Capture the
-   running container first (`docker commit`), since it holds the last working
-   build.
+0. ~~**Restore the memory MCP server** — defect 8.~~ Done 2026-12-22; see
+   section 8.
 1. Serialise SR runs (or pin `n_jobs=1`, or add `psutil`/`procps`) — defect 1.
 2. Scrape the backend directly instead of pushing — defect 2.
 3. Rethrow from `handleRemember` / `handleRecall` inner catches — defect 3.
