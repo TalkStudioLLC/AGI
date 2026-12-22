@@ -46,6 +46,10 @@ class MemoryManager {
                     reject(err);
                 } else {
                     console.error('✅ Database connected successfully');
+                    // Several processes share this file (the stdio server, the
+                    // HTTP bridge, and — once backups are on — Litestream).
+                    // Wait for a lock instead of failing the memory call.
+                    this.db.configure('busyTimeout', 5000);
                     this.createTables().then(async () => {
                         await this.migrateSchema();
                         this.isInitialized = true;

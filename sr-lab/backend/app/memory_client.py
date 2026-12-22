@@ -37,8 +37,12 @@ def _auth_headers():
     return {"Authorization": f"Bearer {_TOKEN}"} if _TOKEN else {}
 
 
-def _post(payload):
-    """Best-effort POST /remember. Never raises."""
+def _post(payload, on_success=None):
+    """Best-effort POST /remember. Never raises.
+
+    `on_success` runs only after the bridge answered 2xx, so callers can count
+    confirmed writes rather than attempts (FINDINGS.md defect 4).
+    """
     try:
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
@@ -48,13 +52,24 @@ def _post(payload):
         )
         with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
             resp.read()
-    except Exception as exc:  # bridge down, timeout, DNS, anything
+            landed = 200 <= resp.status < 300
+    except Exception as exc:  # bridge down, timeout, DNS, 4xx/5xx, anything
         log.debug("memory write skipped: %s", exc)
+        return
+    if landed and on_success is not None:
+        try:
+            on_success()
+        except Exception as exc:
+            log.debug("memory write callback failed: %s", exc)
 
 
 def remember(content, context="general", type="episodic",
-             emotional_weight=0.0, tags=None):
-    """Fire-and-forget memory write. Returns immediately; no-op when disabled."""
+             emotional_weight=0.0, tags=None, on_success=None):
+    """Fire-and-forget memory write. Returns immediately; no-op when disabled.
+
+    `on_success` is called (on the writer thread) only once the write is
+    confirmed by the bridge. It is never called when disabled or on failure.
+    """
     if not ENABLED or not content:
         return
     payload = {
@@ -65,7 +80,8 @@ def remember(content, context="general", type="episodic",
     }
     if tags:
         payload["tags"] = tags
-    threading.Thread(target=_post, args=(payload,), name="memory-remember", daemon=True).start()
+    threading.Thread(target=_post, args=(payload, on_success),
+                     name="memory-remember", daemon=True).start()
 
 
 def recall(query, context=None, limit=3):

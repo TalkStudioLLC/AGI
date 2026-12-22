@@ -62,6 +62,7 @@ function recordActivity(tool, extra = {}) {
         const now = new Date();
         const ev = { ts: now.toISOString(), t: Math.floor(now.getTime() / 1000),
                      tool, ok: true, src: 'bridge', ...extra };
+        if (ev.err) ev.err = String(ev.err).slice(0, 200);
         appendFile(ACTIVITY_LOG, JSON.stringify(ev) + '\n', () => {});
     } catch { /* observability must never break a memory call */ }
 }
@@ -82,6 +83,14 @@ async function loadActivity() {
     return events;
 }
 
+/**
+ * Backup status files written next to memory.db by the backup tools
+ * (scripts/backup/*.sh). Missing or unreadable -> null, never an error.
+ */
+async function readStatus(name) {
+    try { return JSON.parse(await readFile(join(dirname(DB_PATH), name), 'utf8')); } catch { return null; }
+}
+
 /** Prometheus exposition text aggregated from the activity trace + db. */
 async function buildMetrics() {
     const events = await loadActivity();
@@ -89,36 +98,68 @@ async function buildMetrics() {
     // tool with no calls yet is absent from the scrape and Grafana keeps
     // showing its last non-null value (a stale count) instead of 0.
     const KNOWN_TOOLS = ['recall', 'remember', 'reason', 'reflect', 'assess_confidence'];
-    const byTool = new Map(KNOWN_TOOLS.map(t => [t, 0]));
-    let boots = 0, errors = 0, lastT = 0;
+    // `src` separates F3!L's own Claude Desktop tool calls ("desktop": the MCP
+    // tracer writes no src) from calls that came through this bridge
+    // ("bridge": the SR-lab backend, or a test). Without it a smoke test is
+    // indistinguishable from cognition. FINDINGS.md defect 5.
+    const KNOWN_SRCS = ['desktop', 'bridge'];
+    const label = v => String(v).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 40);
+    const srcOf = e => label(e.src || 'desktop');
+    const byToolSrc = new Map();
+    for (const t of KNOWN_TOOLS) for (const s of KNOWN_SRCS) byToolSrc.set(`${t}|${s}`, 0);
+    const errorsBySrc = new Map(KNOWN_SRCS.map(s => [s, 0]));
+    const eventsBySrc = new Map(KNOWN_SRCS.map(s => [s, 0]));
+    let boots = 0, lastT = 0;
     for (const e of events) {
-        byTool.set(e.tool, (byTool.get(e.tool) || 0) + 1);
+        const src = srcOf(e), key = `${label(e.tool)}|${src}`;
+        byToolSrc.set(key, (byToolSrc.get(key) || 0) + 1);
+        eventsBySrc.set(src, (eventsBySrc.get(src) || 0) + 1);
         if (e.boot) boots++;
-        if (e.ok === false) errors++;
+        if (e.ok === false) errorsBySrc.set(src, (errorsBySrc.get(src) || 0) + 1);
         if (e.t && e.t > lastT) lastT = e.t;
     }
     let memories = 0;
     try { memories = (await manager.getQuery('SELECT COUNT(*) AS n FROM memories'))?.n ?? 0; } catch { /* */ }
 
     const L = [];
-    L.push('# HELP f3il_tool_calls_total F3!L MCP tool calls, by tool');
+    L.push('# HELP f3il_tool_calls_total F3!L tool calls, by tool and source (desktop|bridge)');
     L.push('# TYPE f3il_tool_calls_total counter');
-    for (const [tool, n] of byTool) L.push(`f3il_tool_calls_total{tool="${tool}"} ${n}`);
+    for (const [key, n] of byToolSrc) {
+        const [tool, src] = key.split('|');
+        L.push(`f3il_tool_calls_total{tool="${tool}",src="${src}"} ${n}`);
+    }
     L.push('# HELP f3il_sessions_total F3!L session boots (recall on the identity context)');
     L.push('# TYPE f3il_sessions_total counter');
     L.push(`f3il_sessions_total ${boots}`);
     L.push('# HELP f3il_activity_events_total Total recorded F3!L cognitive events');
     L.push('# TYPE f3il_activity_events_total counter');
-    L.push(`f3il_activity_events_total ${events.length}`);
+    for (const [src, n] of eventsBySrc) L.push(`f3il_activity_events_total{src="${src}"} ${n}`);
     L.push('# HELP f3il_tool_errors_total F3!L tool calls that errored');
     L.push('# TYPE f3il_tool_errors_total counter');
-    L.push(`f3il_tool_errors_total ${errors}`);
+    for (const [src, n] of errorsBySrc) L.push(`f3il_tool_errors_total{src="${src}"} ${n}`);
     L.push('# HELP f3il_last_activity_timestamp_seconds Unix time of the most recent F3!L activity');
     L.push('# TYPE f3il_last_activity_timestamp_seconds gauge');
     L.push(`f3il_last_activity_timestamp_seconds ${lastT}`);
     L.push('# HELP f3il_memories_total Rows currently in memory.db');
     L.push('# TYPE f3il_memories_total gauge');
     L.push(`f3il_memories_total ${memories}`);
+    // Backups (Phase 1). 0 = never run, so "no restore test in 30 days" and
+    // "never tested" both alert on the same expression.
+    const drill = await readStatus('.f3il-restore-drill.json');
+    const sealed = await readStatus('.f3il-sealed-backup.json');
+    const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+    L.push('# HELP f3il_backup_restore_drill_last_run_timestamp_seconds Unix time of the last restore drill (0 = never)');
+    L.push('# TYPE f3il_backup_restore_drill_last_run_timestamp_seconds gauge');
+    L.push(`f3il_backup_restore_drill_last_run_timestamp_seconds ${num(drill?.ts)}`);
+    L.push('# HELP f3il_backup_restore_drill_last_success_timestamp_seconds Unix time of the last restore drill that passed (0 = never)');
+    L.push('# TYPE f3il_backup_restore_drill_last_success_timestamp_seconds gauge');
+    L.push(`f3il_backup_restore_drill_last_success_timestamp_seconds ${drill?.ok === true ? num(drill.ts) : 0}`);
+    L.push('# HELP f3il_backup_restore_drill_ok 1 if the last restore drill passed, 0 if it failed or never ran');
+    L.push('# TYPE f3il_backup_restore_drill_ok gauge');
+    L.push(`f3il_backup_restore_drill_ok ${drill?.ok === true ? 1 : 0}`);
+    L.push('# HELP f3il_backup_sealed_last_success_timestamp_seconds Unix time of the last sealed (age-encrypted) snapshot (0 = never)');
+    L.push('# TYPE f3il_backup_sealed_last_success_timestamp_seconds gauge');
+    L.push(`f3il_backup_sealed_last_success_timestamp_seconds ${sealed?.ok === true ? num(sealed.ts) : 0}`);
     L.push('# HELP memory_bridge_up 1 if the memory bridge is serving');
     L.push('# TYPE memory_bridge_up gauge');
     L.push('memory_bridge_up 1');
@@ -186,14 +227,22 @@ const server = http.createServer(async (req, res) => {
             if (!body.content || typeof body.content !== 'string') {
                 return send(res, 400, { error: 'content (string) is required' });
             }
-            const stored = await manager.store({
-                content: body.content,
-                context: body.context || 'general',
-                type: body.type || 'episodic',
-                emotional_weight: Number(body.emotional_weight) || 0,
-                confidence: body.confidence == null ? 1.0 : Number(body.confidence),
-                tags: body.tags ?? null,
-            });
+            let stored;
+            try {
+                stored = await manager.store({
+                    content: body.content,
+                    context: body.context || 'general',
+                    type: body.type || 'episodic',
+                    emotional_weight: Number(body.emotional_weight) || 0,
+                    confidence: body.confidence == null ? 1.0 : Number(body.confidence),
+                    tags: body.tags ?? null,
+                });
+            } catch (err) {
+                // A failed write must show up as an error, not vanish (defect 3).
+                recordActivity('remember', { ok: false, ctx: body.context, len: traceLen(body.content),
+                                             ms: Date.now() - t0, err: err && err.message });
+                throw err;
+            }
             recordActivity('remember', { ctx: body.context, len: traceLen(body.content), id: stored.id, ms: Date.now() - t0 });
             return send(res, 201, { ok: true, id: stored.id });
         }
@@ -204,7 +253,14 @@ const server = http.createServer(async (req, res) => {
             if (!query) return send(res, 400, { error: 'query is required' });
             const context = url.searchParams.get('context') || null;
             const limit = parseInt(url.searchParams.get('limit') || '10', 10);
-            const results = await manager.search(query, context, limit);
+            let results;
+            try {
+                results = await manager.search(query, context, limit);
+            } catch (err) {
+                recordActivity('recall', { ok: false, ctx: context, len: traceLen(query),
+                                           ms: Date.now() - t0, err: err && err.message });
+                throw err;
+            }
             recordActivity('recall', { ctx: context, len: traceLen(query), out: results.length, ms: Date.now() - t0 });
             return send(res, 200, { ok: true, count: results.length, results });
         }

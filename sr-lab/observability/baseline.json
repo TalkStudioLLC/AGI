@@ -155,7 +155,7 @@
     {
       "id": "f3il-tool-errors",
       "panel": "(F3!L row, not currently plotted)",
-      "expr": "f3il_tool_errors_total",
+      "expr": "sum(f3il_tool_errors_total)",
       "when": "always",
       "expect": { "eq": 0, "severity": "warn" },
       "note": "Errored MCP tool calls. Zero at baseline. Worth a panel — it is scraped but nothing on the dashboard shows it."
@@ -163,7 +163,7 @@
     {
       "id": "f3il-activity-floor",
       "panel": "F3!L sessions / Cognitive events / Tool calls",
-      "expr": "f3il_activity_events_total",
+      "expr": "sum(f3il_activity_events_total)",
       "when": "always",
       "expect": { "min": 0, "series_eq": 1, "severity": "warn" },
       "note": "0 is the honest reading for an unexercised system, not a broken panel. The write path was VERIFIED correct on 2026-08-15 (all five MCP tools plus the bridge path appended to /data/f3il-activity.jsonl and the panels moved), so a zero here means 'nothing has happened', not 'nothing is wired'. The non-zero values currently present came from a scripted smoke test — six events in 58ms, context 'demo' — and are deliberately NOT encoded as expected values. No lower bound is asserted until organic traffic exists."
@@ -183,21 +183,21 @@
       "panels": ["F3!L tool errors", "Tool calls by tool"],
       "severity": "instrumentation-gap",
       "detail": "f3il_tool_errors_total counts trace entries with ok:false, and the tracer sets ok:true whenever the handler returns without throwing (mcp-server.js:239). handleRemember and handleRecall each wrap their body in an inner try/catch that RETURNS the error as a normal result ('Failed to store memory: ...') instead of rethrowing, so a failed memory write is recorded as a successful tool call. handleReflect/handleReason/handleAssessConfidence have no inner catch and do surface errors. Consistent with the observed anomaly: the smoke test's remember (ctx 'demo', ok:true) produced no row in memory.db, and it was targeting the real database — the MCP tracer derives its path from dirname(dbPath) with no override and the trace landed in the real AGI directory.",
-      "fix": "Rethrow from the inner catch in handleRemember/handleRecall, or have the tracer inspect the returned payload before setting ok."
+      "fix": "FIXED in code 2026-12-22 (tests/phase1-instrumentation.js): the handlers mark a caught failure and the tracer records ok:false; the bridge also records failed writes. Takes effect when the memory image is rebuilt."
     },
     {
       "id": "f3il-src-label-missing",
       "panels": ["F3!L sessions", "Cognitive events", "Tool calls by tool", "F3!L tool calls (per min) by tool"],
       "severity": "instrumentation-gap",
       "detail": "The activity trace records a `src` field distinguishing bridge-driven calls (SR-lab backend hitting /remember and /recall, tagged src:'bridge') from F3!L's own Claude Desktop MCP tool calls (no src). memory-http.js drops that field when building the Prometheus exposition — f3il_tool_calls_total carries only a `tool` label. The dashboard therefore cannot tell automated integration traffic, or a smoke test, from real cognition. This is how a scripted test run can silently become the baseline.",
-      "fix": "Add `src` as a label on f3il_tool_calls_total (and an events-by-src counter) in memory-http.js, then split the F3!L panels by it."
+      "fix": "FIXED in code 2026-12-22: f3il_tool_calls_total, f3il_activity_events_total and f3il_tool_errors_total carry src=desktop|bridge. The dashboard panels already sum, so they are unchanged; splitting them by src is still to do. Takes effect when the memory image is rebuilt."
     },
     {
       "id": "memory-write-counter-optimistic",
       "panels": ["Verified laws remembered", "Laws written to F3!L memory by dataset"],
       "severity": "instrumentation-gap",
       "detail": "engine.py calls memory_client.remember() — which spawns a daemon thread and returns immediately — and then increments metrics.memory_written() unconditionally on the next line. memory_client._post swallows every failure (bridge down, DNS, timeout), and remember() returns early when MEMORY_API_URL is empty. So the counter records ATTEMPTS, not confirmed writes, and would keep climbing with the memory bridge switched off entirely. The one law recorded so far did genuinely land (memory.db holds it, tagged sr-lab,law,pendulum, written 2026-08-14T22:21:51Z) — so this is a latent defect, not an observed miscount.",
-      "fix": "Have _post report success back and only increment on a 2xx, or expose a separate sr_memory_write_failures_total so the gap between attempted and landed is visible."
+      "fix": "FIXED in code 2026-12-22 (sr-lab/backend/tests/test_memory_client.py): the counter is incremented from an on_success callback that runs only after the bridge answers 2xx. Takes effect when the backend image is rebuilt."
     },
     {
       "id": "counter-reset-on-restart",

@@ -18,6 +18,8 @@
     "test": "node tests/basic_tests.js",
     "test:memory": "node test-memory-persistence.js",
     "test:gate": "node tests/phase0-gate.js",
+    "test:phase1": "node tests/phase1-instrumentation.js",
+    "test:restore-drill": "bash tests/phase1-gate.sh",
     "scrub:activity": "node scripts/scrub-activity-log.js",
     "test:search": "node test-improved-search.js",
     "test:live": "node test-live-system.js",

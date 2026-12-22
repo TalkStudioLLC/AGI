@@ -20,6 +20,10 @@ const __dirname = dirname(__filename);
 // putting it on the MCP wire. JSON.stringify ignores symbol keys, so the client
 // never sees it and the response shape is unchanged.
 const TRACE_OUT = Symbol('traceOut');
+// A handler that catches its own failure and returns a readable message sets
+// this, so the trace (and f3il_tool_errors_total) still records the failure.
+// FINDINGS.md defect 3.
+const TRACE_ERR = Symbol('traceErr');
 
 class SimpleMCPServer {
     constructor() {
@@ -241,8 +245,10 @@ class SimpleMCPServer {
                     throw new Error(`Unknown tool: ${name}`);
             }
 
+            const handledError = result?.[TRACE_ERR];
             this.tracer.record(name, args, {
-                ok: true, ms: Date.now() - started, out: result?.[TRACE_OUT]
+                ok: !handledError, ms: Date.now() - started, out: result?.[TRACE_OUT],
+                err: handledError || undefined
             });
             this.sendResponse(id, result);
         } catch (error) {
@@ -365,6 +371,8 @@ class SimpleMCPServer {
         } catch (error) {
             console.error('❌ Error storing memory:', error);
             return {
+                [TRACE_ERR]: error.message || 'store failed',
+                isError: true,
                 content: [{
                     type: 'text',
                     text: `❌ Failed to store memory: ${error.message}`
@@ -402,6 +410,8 @@ class SimpleMCPServer {
         } catch (error) {
             console.error('❌ Error recalling memories:', error);
             return {
+                [TRACE_ERR]: error.message || 'recall failed',
+                isError: true,
                 content: [{
                     type: 'text',
                     text: `❌ Failed to recall memories: ${error.message}`
