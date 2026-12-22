@@ -7,13 +7,14 @@ Endpoints:
   GET  /api/runs                     list runs
   GET  /api/runs/{id}                run status
   GET  /api/runs/{id}/equations      ranked discovered equations
+  GET  /metrics                      Prometheus scrape endpoint
 """
 
 import json
 import re
 import time
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -41,6 +42,8 @@ async def _metrics_middleware(request: Request, call_next):
     response = await call_next(request)
     # Instrumentation must never affect the response — swallow everything.
     try:
+        if request.url.path == "/metrics":
+            return response   # the scraper is not traffic
         path = _ID_SEG.sub("/{id}", request.url.path)
         metrics.http_observed(
             request.method, path, response.status_code, time.monotonic() - start
@@ -56,6 +59,14 @@ def startup():
     sample_data.build_all()
     real_data.build_all()
     metrics.init()
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics():
+    body = metrics.render()
+    if body is None:
+        return Response("metrics unavailable\n", status_code=503, media_type="text/plain")
+    return Response(body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
 class RunRequest(BaseModel):

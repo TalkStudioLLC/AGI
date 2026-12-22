@@ -154,7 +154,7 @@ diagnosing a blank panel:
 
 | Feed | Job | Path | Failure mode |
 |---|---|---|---|
-| SR runs + HTTP | `sr_lab_pushgateway` | backend → pushgateway `:9091` (push, 10s) → Prometheus scrape | values **freeze** at their last push, or **reset to zero** if the backend restarted; nothing goes blank |
+| SR runs + HTTP | `sr_lab_backend` | Prometheus scrapes backend `:8000/metrics` directly (since 2026-12-22; it was pushed through a pushgateway before, and the pushgateway sections below are history) | panels go **blank**; database-backed totals return intact when it comes back |
 | F3!L cognition | `sr_lab_memory_api` | Prometheus scrapes the bridge on `:4300` | series **disappear**; panels go blank |
 
 The push model is deliberate — SR runs are batch jobs shorter than a scrape

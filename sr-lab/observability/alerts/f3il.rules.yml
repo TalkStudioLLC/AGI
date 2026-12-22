@@ -1,0 +1,72 @@
+# Alert rules for the F3!L memory backup path and the SR-Lab backend.
+# Loaded by Prometheus (rule_files). There is no Alertmanager yet, so a firing
+# alert shows on Prometheus /alerts and in Grafana; nothing is sent anywhere.
+groups:
+  - name: f3il-backup
+    rules:
+      - alert: F3ILReplicationDown
+        expr: up{job="f3il_litestream"} == 0 or absent(up{job="f3il_litestream"})
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: Litestream is not running, so memory.db is not being replicated.
+      - alert: F3ILReplicationErrors
+        expr: increase(litestream_sync_error_count[15m]) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: Litestream is failing to sync memory.db (check the R2 key has not expired).
+      - alert: F3ILReplicationDiskFull
+        expr: litestream_disk_full > 0
+        labels: { severity: critical }
+        annotations:
+          summary: Replication is paused because the local disk is full.
+      - alert: F3ILRestoreDrillFailed
+        expr: f3il_backup_restore_drill_ok == 0
+        labels: { severity: critical }
+        annotations:
+          summary: The last restore drill failed. The backup is unproven until one passes.
+      - alert: F3ILRestoreDrillStale
+        expr: time() - f3il_backup_restore_drill_last_success_timestamp_seconds > 35 * 86400
+        labels: { severity: warning }
+        annotations:
+          summary: No restore drill has passed in over 35 days.
+      - alert: F3ILSealedSnapshotMissing
+        expr: f3il_backup_sealed_last_success_timestamp_seconds == 0
+        for: 1h
+        labels: { severity: info }
+        annotations:
+          summary: No sealed snapshot has ever been made (needs F3IL_AGE_RECIPIENT).
+      - alert: F3ILSealedSnapshotStale
+        expr: >-
+          f3il_backup_sealed_last_success_timestamp_seconds > 0
+          and time() - f3il_backup_sealed_last_success_timestamp_seconds > 36 * 3600
+        labels: { severity: warning }
+        annotations:
+          summary: The nightly sealed snapshot is more than 36 hours old.
+
+  - name: f3il-services
+    rules:
+      - alert: F3ILMemoryBridgeDown
+        expr: up{job="sr_lab_memory_api"} == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: The memory HTTP bridge is down or rejecting the scrape token.
+      - alert: F3ILToolErrors
+        expr: sum(increase(f3il_tool_errors_total[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: Memory tool calls failed in the last 15 minutes.
+      - alert: SRLabBackendDown
+        expr: up{job="sr_lab_backend"} == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: The SR-Lab backend is not answering its metrics scrape.
+      - alert: SRLabRunsOrphaned
+        expr: sum(sr_runs_orphaned) > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: Runs are marked running in the database but nothing is executing them.

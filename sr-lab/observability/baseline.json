@@ -30,7 +30,7 @@
       "expr": "up{job=~\"sr_lab_.*\"}",
       "when": "always",
       "expect": { "eq": 1, "series_min": 2, "severity": "fail" },
-      "note": "Both feeds must be up: sr_lab_pushgateway (batch run metrics) and sr_lab_memory_api (F3!L bridge). A down target makes whole panels go flat rather than error."
+      "note": "Both feeds must be up: sr_lab_backend (scraped directly since 2026-12-22; it was sr_lab_pushgateway before) and sr_lab_memory_api (F3!L bridge). A down target makes whole panels go flat rather than error."
     },
     {
       "id": "active-runs",
@@ -51,15 +51,15 @@
     {
       "id": "runs-conserved",
       "panel": "Runs started / finished / failed (cross-panel invariant)",
-      "expr": "sum(sr_runs_started_total) - sum(sr_runs_finished_total) - sum(sr_active_runs)",
-      "when": "idle",
+      "expr": "sum(sr_runs_orphaned)",
+      "when": "always",
       "expect": { "eq": 0, "severity": "fail" },
-      "note": "Started must equal finished+failed once nothing is in flight. A positive residue is a lost run (worker SIGSEGV). CAVEAT discovered in v1.1: this invariant only holds within one backend process lifetime — a restart zeroes the live instance's counters, which ERASES the evidence of the very runs it lost. Three runs (20, 24, 25) were orphaned in DuckDB on 2026-08-15 and the residue still read 0. Cross-check against GET /api/runs for rows stuck in 'running'."
+      "note": "SINCE 2026-12-22 this reads the run database (rows marked running that no live thread is executing), so a restart can no longer zero it. Runs 3, 20, 24 and 25 are real orphans and keep this at 4 until those rows are cleared. HISTORY: Started must equal finished+failed once nothing is in flight. A positive residue is a lost run (worker SIGSEGV). CAVEAT discovered in v1.1: this invariant only holds within one backend process lifetime — a restart zeroes the live instance's counters, which ERASES the evidence of the very runs it lost. Three runs (20, 24, 25) were orphaned in DuckDB on 2026-08-15 and the residue still read 0. Cross-check against GET /api/runs for rows stuck in 'running'."
     },
     {
       "id": "runs-failed",
       "panel": "Runs failed",
-      "expr": "sum(sr_runs_finished_total{status=\"failed\"}) or vector(0)",
+      "expr": "sum(sr_runs_recorded{status=\"failed\"}) or vector(0)",
       "when": "always",
       "expect": { "eq": 0, "severity": "warn" },
       "note": "Baseline is 0 and the panel is green. Any non-zero value turns it red and should be traced in the backend log before trusting any R² on the same dataset."
@@ -67,7 +67,7 @@
     {
       "id": "equations-per-run",
       "panel": "Equations discovered",
-      "expr": "sum(sr_equations_discovered_total) / sum(sr_runs_finished_total{status=\"finished\"})",
+      "expr": "sum(sr_equations_recorded) / sum(sr_runs_recorded{status=\"finished\"})",
       "when": "always",
       "expect": { "min": 5, "max": 12, "severity": "warn" },
       "note": "The engine persists a ranked shortlist per run, capped by `top_n` (10 in the default config); sympy simplification collapses duplicates, so the realised figure sits at or below that. Measured 7.0 (42/6) before the sweep and 10.0 after. Near 0 means the search returned nothing."
@@ -75,7 +75,7 @@
     {
       "id": "instances-reporting",
       "panel": "Instances reporting",
-      "expr": "count(count by (instance) (sr_build_info))",
+      "expr": "count(up{job=\"sr_lab_backend\"} == 1)",
       "when": "always",
       "expect": { "eq": 1, "severity": "warn" },
       "note": "MUST equal the number of *live* backend containers, normally 1. Higher = ghost pushgateway groups from destroyed containers, which silently inflate every cumulative stat panel and can duplicate R² bars. Clear with the pushgateway DELETE api (see BASELINE.md)."
@@ -131,7 +131,7 @@
     {
       "id": "memories-written",
       "panel": "Verified laws remembered",
-      "expr": "sum(sr_memories_written_total) or vector(0)",
+      "expr": "sum(increase(sr_memories_written_total[7d])) or vector(0)",
       "when": "always",
       "expect": { "min": 0, "severity": "warn" },
       "note": "Increments only when a run beats the stored best for that dataset, so it grows far slower than run count and plateaus. Measured 1 (pendulum) against 6 runs. Growing 1:1 with runs would mean the improve-only guard broke."
@@ -139,7 +139,7 @@
     {
       "id": "memories-le-runs",
       "panel": "Verified laws remembered (cross-panel invariant)",
-      "expr": "(sum(sr_memories_written_total) or vector(0)) - sum(sr_runs_finished_total{status=\"finished\"})",
+      "expr": "(sum(increase(sr_memories_written_total[7d])) or vector(0)) - sum(sr_runs_recorded{status=\"finished\"})",
       "when": "always",
       "expect": { "max": 0, "severity": "warn" },
       "note": "Cannot remember more laws than runs that finished."
