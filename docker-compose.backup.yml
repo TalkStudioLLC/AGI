@@ -7,6 +7,7 @@
 #   docker compose -f docker-compose.backup.yml run --rm restore-drill    # prove it restores
 #   docker compose -f docker-compose.backup.yml run --rm sealed-backup    # one sealed snapshot
 #   docker compose -f docker-compose.backup.yml --profile nightly up -d   # sealed snapshot every 24 h
+#   docker compose -f docker-compose.backup.yml --profile drill up -d     # restore drill every 7 days
 #
 # Settings come from .env (gitignored); see .env.example.
 
@@ -41,6 +42,22 @@ services:
     volumes:
       - ${F3IL_DATA_DIR:-.}:/data
       - f3il-replica:/replica:ro
+
+  # The drill on a timer, so "last good drill" on the dashboard stays fresh
+  # without anyone remembering to run it. Runs once at start, then every
+  # F3IL_DRILL_INTERVAL_S (default 7 days). A failure is recorded, not fatal.
+  restore-drill-scheduled:
+    <<: *backup
+    profiles: ["drill"]
+    command: ["sh", "-c", "while true; do restore-drill.sh || true; sleep ${F3IL_DRILL_INTERVAL_S:-604800}; done"]
+    environment:
+      - F3IL_REPLICA_URL=${F3IL_REPLICA_URL:-file:///replica/memory.db}
+      - LITESTREAM_ACCESS_KEY_ID=${F3IL_R2_ACCESS_KEY_ID:-}
+      - LITESTREAM_SECRET_ACCESS_KEY=${F3IL_R2_SECRET_ACCESS_KEY:-}
+    volumes:
+      - ${F3IL_DATA_DIR:-.}:/data
+      - f3il-replica:/replica:ro
+    restart: unless-stopped
 
   sealed-backup:
     <<: *backup

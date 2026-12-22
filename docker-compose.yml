@@ -35,10 +35,8 @@ services:
     # Docker's 64MB default starves the workers (SIGSEGV). Give it room.
     shm_size: "1gb"
     environment:
-      # Where the backend PUSHES metrics. Reachable by service name on the
-      # compose network. Metrics are fully optional: if this gateway is down
-      # or unset the backend logs a debug line and serves normally.
-      - PUSHGATEWAY_URL=http://pushgateway:9091
+      # Metrics: Prometheus scrapes GET /metrics on the published port
+      # (job sr_lab_backend). Nothing is pushed any more; see FINDINGS defect 2.
       # Where the backend feeds MEMORY organically. When a run discovers a
       # held-out-verified law that beats the prior best, it POSTs it here so
       # F3!L remembers it. Fully optional and fail-safe: if unset or the
@@ -49,13 +47,13 @@ services:
       - "127.0.0.1:8000:8000"               # published for frontend-dev against dockerized API
     restart: unless-stopped
 
-  # Prometheus Pushgateway — receives pushes from batch-style SR runs and holds
-  # them for Prometheus to scrape. Lives with the app it serves; the external
-  # Prometheus scrapes it via the published host port (host.docker.internal:9091).
+  # Prometheus Pushgateway: RETIRED. The backend is scraped directly now. Kept
+  # behind its own profile so nothing starts it by default; an already-running
+  # container is left alone until you remove it.
   pushgateway:
     image: prom/pushgateway:latest
     container_name: sr-lab-pushgateway
-    profiles: ["full", "backend"]
+    profiles: ["legacy-push"]
     ports:
       - "127.0.0.1:9091:9091"
     restart: unless-stopped

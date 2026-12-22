@@ -121,13 +121,20 @@ Details and evidence are in `sr-lab/observability/FINDINGS.md`, "Phase 1 fixes".
 - **Litestream to R2 is not client-side encrypted** (Litestream 0.5 dropped
   `age` support). R2 encrypts at rest, but Cloudflare can read the replica. The
   sealed snapshot is the copy only your key can open.
-- **Scrape instead of push** (defect 2) is not done; the backend still pushes
-  to the Pushgateway.
+- ~~Scrape instead of push (defect 2).~~ Done 2026-12-22: Prometheus scrapes the
+  backend, and run totals come from the run database so a restart cannot zero
+  them. See FINDINGS.md defect 2. Four old orphaned runs are now visible.
 - **Faro, OpenTelemetry, Alloy, Loki and Tempo** are not started. Faro needs the
   Phase 2 frontend to instrument.
 - **Per-memory "never back up"** needs a schema change and belongs with the
   memory vault in Phase 2.
-- The monthly drill is not scheduled; it is a command you run.
-- No alert rules exist yet for the backup metrics; they are only scraped.
+- ~~The drill is not scheduled.~~ Done 2026-12-22: the `restore-drill-scheduled`
+  service (`--profile drill`) runs it at start and every 7 days
+  (`F3IL_DRILL_INTERVAL_S`). It is running and its first drill passed, 135 of
+  135 from R2.
+- ~~No alert rules.~~ Done 2026-12-22: 11 rules in
+  `sr-lab/observability/alerts/f3il.rules.yml`, loaded by Prometheus. **Nothing
+  delivers them**: there is no Alertmanager, so a firing alert only shows on
+  Prometheus `/alerts`. Choosing where alerts go (email, phone) is still to do.
 - Claude Desktop reconnecting to the memory server was not checked, and its
   config currently has no entry for it.

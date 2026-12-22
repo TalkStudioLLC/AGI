@@ -182,6 +182,32 @@ No dashboard-side fix exists. The real fix is architectural: the backend is a
 long-lived service, not a batch job, so Prometheus could scrape it directly and
 the pushgateway could go away.
 
+**Fixed and deployed 2026-12-22.** Prometheus scrapes `GET /metrics` on the
+backend (job `sr_lab_backend`); nothing is pushed and the pushgateway scrape job
+is removed. The totals a restart used to erase are now read from the run
+database on every scrape, so they cannot reset:
+
+| Series | Source | Replaces |
+|---|---|---|
+| `sr_runs_recorded{status}` | `runs` table | raw `sr_runs_started_total` / `sr_runs_finished_total` |
+| `sr_equations_recorded` | `equations` table | raw `sr_equations_discovered_total` |
+| `sr_last_best_test_r2{dataset}` | latest finished run per dataset | the in-process gauge |
+| `sr_runs_orphaned` | rows marked `running` minus live threads | `started − finished − active` |
+
+The in-process counters still exist for `rate()` and `increase()`, which handle
+a reset correctly; do not read their raw value as an all-time total.
+
+Evidence: `sr-lab/backend/tests/test_metrics.py` simulates a restart mid-run
+(17 checks pass). Live, after two real restarts of the backend:
+`sum(sr_runs_recorded)` = 30 and `sum(sr_runs_orphaned)` = **4**. Those four are
+runs 3, 20, 24 and 25, the rows this section said the metrics could not see.
+The *Lost runs* panel and the `runs-conserved` baseline check now read red until
+those rows are cleared, which is the correct reading.
+
+Not covered: `sr_memories_written_total` has no database source, so
+*Verified laws remembered* shows `increase()` over the dashboard range.
+The `sr-lab-pushgateway` container was left running but nothing reads it.
+
 ### 3. The error metric cannot see the errors
 
 `f3il_tool_errors_total` counts trace entries with `ok: false`. The tracer sets
@@ -349,11 +375,11 @@ cumulative figures are not a target to aim at.
 0. ~~**Restore the memory MCP server** — defect 8.~~ Done 2026-12-22; see
    section 8.
 1. Serialise SR runs (or pin `n_jobs=1`, or add `psutil`/`procps`) — defect 1.
-2. Scrape the backend directly instead of pushing — defect 2.
+2. ~~Scrape the backend directly instead of pushing — defect 2.~~ Fixed and deployed 2026-12-22.
 3. ~~Surface failures from `handleRemember` / `handleRecall` — defect 3.~~ Fixed and deployed 2026-12-22.
 4. ~~Increment `sr_memories_written_total` only on a confirmed write — defect 4.~~ Fixed and deployed 2026-12-22.
-5. ~~Add a `src` label to the F3!L metrics — defect 5.~~ Fixed and deployed 2026-12-22; splitting the panels by `src` is still to do.
-6. Clear the orphaned run rows, then the ghost pushgateway groups (in that order).
+5. ~~Add a `src` label to the F3!L metrics — defect 5.~~ Fixed and deployed 2026-12-22; the tool-call panels are split by `src` in dashboard version 7.
+6. Clear the orphaned run rows (3, 20, 24, 25; now visible as `sr_runs_orphaned` = 4). The ghost pushgateway groups no longer matter: nothing scrapes them.
 7. Re-capture the active baseline once 1 and 2 are done.
 
 The F3!L row stays uncalibrated until organic traffic exists. **`0` is the
@@ -362,3 +388,21 @@ happened" and "0 because the tracer was not in the running image yet" are
 different zeros, and until the `agi-memory-server` image was rebuilt at
 `2026-08-15T01:52:24Z` it was the second kind. Every memory in the store
 predates every trace entry, which is how that was caught.
+
+---
+
+## Dashboard version 7 and alert rules (2026-12-22)
+
+- Top-row totals, *Lost runs* and *Best held-out R²* read the database-backed
+  series above. Tool-call panels are split by `src`. A new row, *F3!L backup*,
+  shows the last restore drill, time since the last good drill, replication
+  sync errors and time since the last sealed snapshot.
+- **The live dashboard has four panels the repo copy does not** (*Work
+  backlog*, *Work sessions by status*, *Blocked — needs action*, *Delivered*),
+  added to the live file on 2026-08-24. They were kept in the live file and not
+  copied into the repo, so the two copies are no longer identical.
+- `alerts/f3il.rules.yml` holds 11 alert rules (replication down or erroring,
+  drill failed or stale, sealed snapshot missing or stale, bridge and backend
+  down, tool errors, orphaned runs). Prometheus loads them. There is no
+  Alertmanager, so a firing alert is visible on Prometheus `/alerts` only;
+  nothing is sent anywhere.
