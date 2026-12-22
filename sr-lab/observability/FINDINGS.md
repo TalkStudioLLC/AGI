@@ -43,9 +43,9 @@ that were not what their titles claimed.
 |---|---|---|---|
 | 1 | Concurrent runs segfault the backend and kill the process | backend bug | **open** |
 | 2 | Cumulative counters reset to zero on backend restart | data integrity | **open** (architectural) |
-| 3 | `f3il_tool_errors_total` cannot detect a failed memory write | instrumentation | **fixed in code, not deployed** (2026-12-22) — see "Phase 1 fixes" |
-| 4 | "Verified laws remembered" counts attempts, not writes | instrumentation | **fixed in code, not deployed** (2026-12-22) — see "Phase 1 fixes" |
-| 5 | `src` label dropped — test traffic indistinguishable from cognition | instrumentation | **fixed in code, not deployed** (2026-12-22) — see "Phase 1 fixes" |
+| 3 | `f3il_tool_errors_total` cannot detect a failed memory write | instrumentation | **fixed and deployed** (2026-12-22) — see "Phase 1 fixes" |
+| 4 | "Verified laws remembered" counts attempts, not writes | instrumentation | **fixed and deployed** (2026-12-22) — see "Phase 1 fixes" |
+| 5 | `src` label dropped — test traffic indistinguishable from cognition | instrumentation | **fixed and deployed** (2026-12-22) — see "Phase 1 fixes" |
 | 6 | Phantom second value on three stat panels | dashboard | **fixed** (v5) |
 | 7 | Duplicate R² bars from ghost pushgateway instances | dashboard | **fixed** (v5) |
 | 8 | Memory MCP server broken by image rebuild (glibc mismatch) | build | **fixed and verified** (2026-12-22) — rebuilt image answers an MCP `initialize` handshake over stdio; evidence in section 8 |
@@ -243,10 +243,12 @@ Adding `src` as a label would let the panels separate them.
 
 ### Phase 1 fixes for defects 3, 4 and 5 (2026-12-22)
 
-Fixed in code and covered by tests that run against a throwaway database. **Not
-deployed:** the running `sr-lab-memory-api` and `sr-lab-backend` containers
-still use the images built before these changes, so the live dashboard is
-unchanged until both images are rebuilt and the containers recreated.
+Fixed in code and covered by tests that run against a throwaway database.
+**Deployed 2026-12-22:** both images were rebuilt from `main` and the
+`sr-lab-memory-api` and `sr-lab-backend` containers recreated. On the live
+Prometheus, `sum by (src) (f3il_tool_calls_total)` now returns a `desktop` and a
+`bridge` series. Defects 3 and 4 have no live evidence yet: no memory write has
+failed, and no run has produced a law, since the deploy.
 
 | Defect | Change | Evidence |
 |---|---|---|
@@ -256,8 +258,7 @@ unchanged until both images are rebuilt and the containers recreated.
 
 Not done: the dashboard panels already use `sum(...)`, so they keep working but
 do not yet show the split. `baseline.json` now sums the two expressions that
-would otherwise have returned one series per source. Nothing has been observed
-on the live Prometheus, since nothing was deployed.
+would otherwise have returned one series per source.
 
 ---
 
@@ -349,9 +350,9 @@ cumulative figures are not a target to aim at.
    section 8.
 1. Serialise SR runs (or pin `n_jobs=1`, or add `psutil`/`procps`) — defect 1.
 2. Scrape the backend directly instead of pushing — defect 2.
-3. ~~Surface failures from `handleRemember` / `handleRecall` — defect 3.~~ Fixed in code 2026-12-22; deploy by rebuilding the memory image.
-4. ~~Increment `sr_memories_written_total` only on a confirmed write — defect 4.~~ Fixed in code 2026-12-22; deploy by rebuilding the backend image.
-5. ~~Add a `src` label to the F3!L metrics — defect 5.~~ Fixed in code 2026-12-22; deploy by rebuilding the memory image, then split the panels by `src`.
+3. ~~Surface failures from `handleRemember` / `handleRecall` — defect 3.~~ Fixed and deployed 2026-12-22.
+4. ~~Increment `sr_memories_written_total` only on a confirmed write — defect 4.~~ Fixed and deployed 2026-12-22.
+5. ~~Add a `src` label to the F3!L metrics — defect 5.~~ Fixed and deployed 2026-12-22; splitting the panels by `src` is still to do.
 6. Clear the orphaned run rows, then the ghost pushgateway groups (in that order).
 7. Re-capture the active baseline once 1 and 2 are done.
 

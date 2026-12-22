@@ -3,9 +3,33 @@
 Exit gate: **first restore drill passes.** Check it with `npm run test:restore-drill`
 (needs Docker; uses a throwaway database, never the real `memory.db`).
 
-Status on 2026-12-22: the backup path is built and the gate passes on a
-throwaway database. **Nothing has been turned on against the real `memory.db`**
-— that is a decision for its owner; see "Before you turn it on".
+**Gate met on 2026-12-22.** Litestream is replicating the real `memory.db` to
+the private Cloudflare R2 bucket `f3il-memory` (path `tom/memory.db`), and the
+restore drill passed against that replica:
+
+```
+post-restore integrity check passed  db=memory.db replica=s3
+restore drill: passed (restored=135 live=135)
+```
+
+Other evidence from the same run:
+
+- A plain copy was taken first: `memory.db.backup-20261222-pre-wal`
+  (`integrity_check` ok, 135 memories).
+- Before: `journal_mode=delete`. After: `journal_mode=wal`, `integrity_check`
+  ok, 135 memories. No Windows `node` process had the file open, and Claude
+  Desktop's config had no entry launching the server on the host.
+- `litestream_sync_error_count 0`; Prometheus targets `f3il_litestream` and
+  `sr_lab_memory_api` are UP; `f3il_backup_restore_drill_ok` reads 1.
+- The memory image was rebuilt from `main` and still answers an MCP
+  `initialize` handshake, before and after the switch to WAL.
+- The same gate (`tests/phase1-gate.sh`) also passes end to end against R2 with
+  a throwaway database under a throwaway path (set `F3IL_GATE_REPLICA_URL`);
+  those test objects were deleted afterwards.
+
+**The R2 key in use is temporary.** It is limited to the one bucket and expires
+on 2026-12-23. Replace it before then (steps under "What you need to do"), or
+replication stops.
 
 ## What changed
 
@@ -72,32 +96,31 @@ Details and evidence are in `sr-lab/observability/FINDINGS.md`, "Phase 1 fixes".
 
 ## What you need to do
 
-1. Rebuild and recreate the running services so the monitoring fixes take
-   effect: `docker compose --profile memory build`, then
-   `docker compose up -d --build`. Re-run the MCP `initialize` check afterwards
-   (FINDINGS.md defect 8).
-2. Decide on WAL (above). If yes:
-   `docker compose -f docker-compose.backup.yml up -d litestream`, then
-   `docker compose -f docker-compose.backup.yml run --rm restore-drill`.
-   The gate is met for real when that drill passes on the real database.
-3. Create an R2 bucket and an API token limited to it, put
-   `F3IL_REPLICA_URL`, `F3IL_R2_ACCESS_KEY_ID` and `F3IL_R2_SECRET_ACCESS_KEY`
-   in `.env`, and recreate `litestream`.
-4. Make an age key pair **on a machine you trust, offline if possible**
+1. **Rotate the R2 key (today).** Create an R2 account API token (Object Read &
+   Write, bucket `f3il-memory` only), put its two values in `.env`
+   (`F3IL_R2_ACCESS_KEY_ID`, `F3IL_R2_SECRET_ACCESS_KEY`), then
+   `docker compose -f docker-compose.backup.yml up -d --force-recreate litestream`
+   and `docker compose -f docker-compose.backup.yml run --rm restore-drill`.
+   Delete the temporary token `f3il-litestream-temp-rotate-2026-12-22`.
+2. **Make an age key pair** on a machine you trust, offline if possible
    (`age-keygen -o key.txt`), put only the public key in `F3IL_AGE_RECIPIENT`,
-   print the private key and store it offline. Add your named successor's
-   public key after a comma if you want them to be able to open it too.
-5. Add a Prometheus scrape job for `host.docker.internal:9092` once Litestream
-   is running.
+   print the private key and store it offline. Add your named successor's public
+   key after a comma if you want them to be able to open it too. Then
+   `docker compose -f docker-compose.backup.yml run --rm sealed-backup`.
+3. **Do not run `node mcp-server.js` on Windows against this file any more**
+   (see "Before you turn it on"). Use the container launch only.
+4. Re-run the drill monthly. `f3il_backup_restore_drill_last_success_timestamp_seconds`
+   is there to alert on when it goes stale.
 
 ## Not done, not verified
 
-- **R2 was not exercised.** Only the local `file://` replica was tested; the R2
-  URL form comes from Litestream's S3-compatible guide and has not been run.
-- **Sealed snapshots are not uploaded anywhere.** They are written to
-  `sealed-backups/` on this machine; getting them off-site, and the 30-daily /
-  12-monthly retention, are still to do. Nothing is ever deleted by the script.
-- **The real `memory.db` has not been replicated or restored.**
+- **Sealed snapshots have not been made for the real database.** They need your
+  age public key. When made, they are written to `sealed-backups/` on this
+  machine; getting them off-site, and the 30-daily / 12-monthly retention, are
+  still to do. Nothing is ever deleted by the script.
+- **Litestream to R2 is not client-side encrypted** (Litestream 0.5 dropped
+  `age` support). R2 encrypts at rest, but Cloudflare can read the replica. The
+  sealed snapshot is the copy only your key can open.
 - **Scrape instead of push** (defect 2) is not done; the backend still pushes
   to the Pushgateway.
 - **Faro, OpenTelemetry, Alloy, Loki and Tempo** are not started. Faro needs the
@@ -105,3 +128,6 @@ Details and evidence are in `sr-lab/observability/FINDINGS.md`, "Phase 1 fixes".
 - **Per-memory "never back up"** needs a schema change and belongs with the
   memory vault in Phase 2.
 - The monthly drill is not scheduled; it is a command you run.
+- No alert rules exist yet for the backup metrics; they are only scraped.
+- Claude Desktop reconnecting to the memory server was not checked, and its
+  config currently has no entry for it.
