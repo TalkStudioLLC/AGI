@@ -44,8 +44,9 @@ services:
       # F3!L remembers it. Fully optional and fail-safe: if unset or the
       # bridge is down, the write is skipped and the run is unaffected.
       - MEMORY_API_URL=http://memory-api:4300
+      - MEMORY_API_TOKEN=${F3IL_API_TOKEN:?set F3IL_API_TOKEN in .env (see .env.example)}
     ports:
-      - "8000:8000"               # published for frontend-dev against dockerized API
+      - "127.0.0.1:8000:8000"               # published for frontend-dev against dockerized API
     restart: unless-stopped
 
   # Prometheus Pushgateway — receives pushes from batch-style SR runs and holds
@@ -56,7 +57,7 @@ services:
     container_name: sr-lab-pushgateway
     profiles: ["full", "backend"]
     ports:
-      - "9091:9091"
+      - "127.0.0.1:9091:9091"
     restart: unless-stopped
 
   frontend:
@@ -64,7 +65,7 @@ services:
     container_name: sr-lab-frontend
     profiles: ["full", "frontend"]
     ports:
-      - "5173:80"                 # http://localhost:5173
+      - "127.0.0.1:5173:80"                 # http://localhost:5173
     restart: unless-stopped
 
   memory:
@@ -92,10 +93,12 @@ services:
     command: ["node", "memory-http.js"]
     environment:
       - MEMORY_HTTP_PORT=4300
+      - MEMORY_HTTP_HOST=0.0.0.0   # inside the container; published on host loopback only
+      - F3IL_API_TOKEN=${F3IL_API_TOKEN:?set F3IL_API_TOKEN in .env (see .env.example)}
     volumes:
       - .:/data                   # same memory.db + .model-cache as F3!L
     ports:
-      - "4300:4300"
+      - "127.0.0.1:4300:4300"       # host loopback only
     restart: unless-stopped
 
 volumes:

@@ -17,9 +17,16 @@
  * with the stdio server.
  *
  * Endpoints:
- *   GET  /health                      -> { ok, memories }
- *   POST /remember  { content, context?, type?, emotional_weight?, confidence?, tags? }
- *   GET  /recall?query=..&context=..&limit=..
+ *   GET  /health                      -> { ok }   (liveness only; no data, no auth)
+ *   GET  /metrics                     (auth)
+ *   GET  /activity?limit=..           (auth)
+ *   POST /remember  { content, context?, type?, emotional_weight?, confidence?, tags? }  (auth)
+ *   GET  /recall?query=..&context=..&limit=..                                             (auth)
+ *
+ * Auth: every endpoint except /health needs `Authorization: Bearer <token>`
+ * (see src/utils/auth.js). The listener binds to 127.0.0.1 unless
+ * MEMORY_HTTP_HOST says otherwise (the container sets 0.0.0.0 and compose
+ * publishes the port on the host's loopback only).
  *
  * This is additive and side-effect-free for F3!L: it never deletes or mutates
  * existing memories, only appends.
@@ -30,16 +37,19 @@ import { readFile } from 'node:fs/promises';
 import { appendFile } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { MemoryManager } from './src/memory/manager.js';
+import { loadToken, isAuthorized } from './src/utils/auth.js';
 
 const PORT = parseInt(process.env.MEMORY_HTTP_PORT || '4300', 10);
+const HOST = process.env.MEMORY_HTTP_HOST || '127.0.0.1';
 const DB_PATH = process.env.F3IL_DB_PATH || './memory.db';
 // The activity trace the MCP server appends to (same /data dir as memory.db).
 const ACTIVITY_LOG = process.env.F3IL_ACTIVITY_LOG || join(dirname(DB_PATH), 'f3il-activity.jsonl');
 
-function traceHead(s, n = 80) {
-    if (s == null) return undefined;
-    s = String(s).replace(/\s+/g, ' ').trim();
-    return s.length > n ? s.slice(0, n) + '…' : s;
+const { token: API_TOKEN, source: TOKEN_SOURCE, created: TOKEN_CREATED } = loadToken(DB_PATH);
+
+/** Length only — memory text and queries never go into the activity trace. */
+function traceLen(s) {
+    return s == null ? undefined : String(s).length;
 }
 
 /**
@@ -149,8 +159,13 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://localhost:${PORT}`);
     try {
         if (req.method === 'GET' && url.pathname === '/health') {
-            const row = await manager.getQuery('SELECT COUNT(*) AS n FROM memories');
-            return send(res, 200, { ok: true, memories: row?.n ?? 0 });
+            return send(res, 200, { ok: true });
+        }
+
+        // Everything below touches memory or its trace: token required.
+        if (!isAuthorized(req.headers, API_TOKEN)) {
+            res.setHeader('WWW-Authenticate', 'Bearer');
+            return send(res, 401, { error: 'unauthorized' });
         }
 
         if (req.method === 'GET' && url.pathname === '/metrics') {
@@ -179,7 +194,7 @@ const server = http.createServer(async (req, res) => {
                 confidence: body.confidence == null ? 1.0 : Number(body.confidence),
                 tags: body.tags ?? null,
             });
-            recordActivity('remember', { ctx: body.context, in: traceHead(body.content), ms: Date.now() - t0 });
+            recordActivity('remember', { ctx: body.context, len: traceLen(body.content), id: stored.id, ms: Date.now() - t0 });
             return send(res, 201, { ok: true, id: stored.id });
         }
 
@@ -190,7 +205,7 @@ const server = http.createServer(async (req, res) => {
             const context = url.searchParams.get('context') || null;
             const limit = parseInt(url.searchParams.get('limit') || '10', 10);
             const results = await manager.search(query, context, limit);
-            recordActivity('recall', { ctx: context, in: traceHead(query), out: results.length, ms: Date.now() - t0 });
+            recordActivity('recall', { ctx: context, len: traceLen(query), out: results.length, ms: Date.now() - t0 });
             return send(res, 200, { ok: true, count: results.length, results });
         }
 
@@ -201,6 +216,7 @@ const server = http.createServer(async (req, res) => {
     }
 });
 
-server.listen(PORT, () => {
-    console.error(`🌉 F3IL memory HTTP bridge listening on :${PORT} (db=${DB_PATH})`);
+server.listen(PORT, HOST, () => {
+    console.error(`🌉 F3IL memory HTTP bridge listening on ${HOST}:${PORT} (db=${DB_PATH})`);
+    console.error(`🔐 auth required; token from ${TOKEN_SOURCE}${TOKEN_CREATED ? ' (newly generated)' : ''}`);
 });

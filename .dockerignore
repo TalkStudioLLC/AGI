@@ -13,3 +13,7 @@ simple-memory.json
 test-*.js
 *.md
 .model-cache/
+# never bake secrets or traces into an image
+.env
+.f3il-token
+f3il-activity.jsonl

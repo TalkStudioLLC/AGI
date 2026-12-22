@@ -77,3 +77,6 @@ f3il-activity.jsonl
 # Python bytecode
 __pycache__/
 *.pyc
+
+# API bearer token generated at first start (src/utils/auth.js)
+.f3il-token

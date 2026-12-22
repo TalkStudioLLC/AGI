@@ -3,7 +3,7 @@
  *
  * Every tool call through the MCP server (F3!L thinking) appends one JSON line
  * here. It's the human-readable record of "what F3!L is doing": which tool, on
- * what input, when, how long it took, and whether it was a session boot.
+ * how much input (length only, never the text), when, how long it took, and whether it was a session boot.
  *
  * Design rules:
  *  - Fail-safe: a trace failure must NEVER affect a tool call. Appends are
@@ -24,22 +24,32 @@ function head(s, n = 80) {
     return s.length > n ? s.slice(0, n) + '…' : s;
 }
 
-/** Build a compact, tool-specific summary of the call from its arguments. */
+/** Length only — what the user said or stored never goes into the trace. */
+function len(s) {
+    return s == null ? undefined : String(s).length;
+}
+
+/**
+ * Build a compact, tool-specific summary of the call from its arguments.
+ * Privacy rule: no memory text, query text, premises or topics — only the
+ * context label, sizes and flags. Telemetry ends up in more places than
+ * memory.db does, so it must not be a second copy of the memory.
+ */
 function summarize(tool, args = {}) {
     switch (tool) {
         case 'remember':
-            return { ctx: args.context, in: head(args.content) };
+            return { ctx: args.context, len: len(args.content) };
         case 'recall':
             // A recall on the identity context is F3!L's boot ritual.
-            return { ctx: args.context, in: head(args.query),
+            return { ctx: args.context, len: len(args.query),
                      boot: (args.context || '').toLowerCase() === 'identity' };
         case 'reason':
-            return { in: head(args.goal || (args.premises && args.premises[0])),
+            return { len: len(args.goal || (args.premises && args.premises[0])),
                      method: args.method };
         case 'reflect':
-            return { in: head(args.topic), depth: args.depth };
+            return { len: len(args.topic), depth: args.depth };
         case 'assess_confidence':
-            return { in: head(args.statement) };
+            return { len: len(args.statement) };
         default:
             return {};
     }
