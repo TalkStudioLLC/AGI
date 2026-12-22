@@ -9,6 +9,7 @@ a debug log line.
 
 Config (env):
   MEMORY_API_URL   default http://memory-api:4300 (empty string disables)
+  MEMORY_API_TOKEN bearer token the bridge requires (falls back to F3IL_API_TOKEN)
   MEMORY_TIMEOUT_S request timeout, seconds (default 3)
 """
 
@@ -27,7 +28,13 @@ try:
 except ValueError:
     _TIMEOUT = 3.0
 
+_TOKEN = (os.getenv("MEMORY_API_TOKEN") or os.getenv("F3IL_API_TOKEN") or "").strip()
+
 ENABLED = bool(_URL)
+
+
+def _auth_headers():
+    return {"Authorization": f"Bearer {_TOKEN}"} if _TOKEN else {}
 
 
 def _post(payload):
@@ -36,7 +43,8 @@ def _post(payload):
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             f"{_URL}/remember", data=data,
-            headers={"Content-Type": "application/json"}, method="POST",
+            headers={"Content-Type": "application/json", **_auth_headers()},
+            method="POST",
         )
         with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
             resp.read()
@@ -73,7 +81,8 @@ def recall(query, context=None, limit=3):
         if context:
             params["context"] = context
         url = f"{_URL}/recall?" + urllib.parse.urlencode(params)
-        with urllib.request.urlopen(url, timeout=_TIMEOUT) as resp:
+        req = urllib.request.Request(url, headers=_auth_headers())
+        with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
             data = json.loads(resp.read())
         return data.get("results", []) or []
     except Exception as exc:

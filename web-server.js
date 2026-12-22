@@ -5,10 +5,13 @@ import sqlite3 from 'sqlite3';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
+import { loadToken, requireAuth, isLoopback } from './src/utils/auth.js';
 
 const { verbose } = sqlite3;
 const app = express();
 const PORT = process.env.PORT || 3000;
+// Loopback by default. A container or Cloud Run sets HOST=0.0.0.0 explicitly.
+const HOST = process.env.HOST || '127.0.0.1';
 
 // Get current directory for ES modules
 const __filename = fileURLToPath(import.meta.url);
@@ -16,11 +19,18 @@ const __dirname = path.dirname(__filename);
 
 // Middleware
 app.use(helmet());
-app.use(cors());
-app.use(express.json());
+// No cross-origin browser access unless an origin is named explicitly.
+const ALLOWED_ORIGINS = (process.env.F3IL_ALLOWED_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean);
+app.use(cors({ origin: ALLOWED_ORIGINS.length ? ALLOWED_ORIGINS : false }));
+app.use(express.json({ limit: '1mb' }));
 
 // Database setup
-const dbPath = path.join(__dirname, 'memory.db');
+const dbPath = process.env.F3IL_DB_PATH || path.join(__dirname, 'memory.db');
+
+// Every /api route needs the bearer token (src/utils/auth.js). /health and /
+// stay open for liveness checks and expose no memory data.
+const { token: API_TOKEN, source: TOKEN_SOURCE } = loadToken(dbPath);
+app.use('/api', requireAuth(API_TOKEN));
 const db = new (verbose().Database)(dbPath);
 
 // Initialize database tables
@@ -238,8 +248,9 @@ app.use((err, req, res, next) => {
 });
 
 // Start server
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`🚀 AGI Memory API server running on port ${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`🚀 AGI Memory API server running on ${HOST}:${PORT}`);
+  console.log(`🔐 /api requires a bearer token (from ${TOKEN_SOURCE})${isLoopback(HOST) ? '' : ' — listening beyond loopback'}`);
   console.log(`🏥 Health check: http://localhost:${PORT}/health`);
 });
 

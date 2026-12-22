@@ -17,6 +17,8 @@
     "dev:web": "nodemon web-server.js",
     "test": "node tests/basic_tests.js",
     "test:memory": "node test-memory-persistence.js",
+    "test:gate": "node tests/phase0-gate.js",
+    "scrub:activity": "node scripts/scrub-activity-log.js",
     "test:search": "node test-improved-search.js",
     "test:live": "node test-live-system.js",
     "test:all": "npm run test && npm run test:memory",

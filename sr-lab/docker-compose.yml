@@ -20,7 +20,7 @@ services:
     build: ./frontend
     container_name: sr-lab-frontend
     ports:
-      - "5173:80"                 # same URL as dev mode: http://localhost:5173
+      - "127.0.0.1:5173:80"                 # same URL as dev mode: http://localhost:5173
     depends_on:
       - backend
     restart: unless-stopped

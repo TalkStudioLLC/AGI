@@ -47,7 +47,7 @@ that were not what their titles claimed.
 | 5 | `src` label dropped — test traffic indistinguishable from cognition | instrumentation | **open** |
 | 6 | Phantom second value on three stat panels | dashboard | **fixed** (v5) |
 | 7 | Duplicate R² bars from ghost pushgateway instances | dashboard | **fixed** (v5) |
-| 8 | Memory MCP server broken by image rebuild (glibc mismatch) | build | **open — integration down** |
+| 8 | Memory MCP server broken by image rebuild (glibc mismatch) | build | **fix written, not yet verified** — `Dockerfile.memory` now pins the base, uses `npm ci`, builds sqlite3 from source and fails the build if the binding cannot load (2026-12-22). Stays unverified until the image is rebuilt and an MCP `initialize` handshake succeeds. |
 
 ### 8. The MCP integration is down — glibc mismatch from the rebuild
 

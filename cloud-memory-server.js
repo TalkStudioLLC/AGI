@@ -9,8 +9,20 @@ import {
   McpError,
 } from '@modelcontextprotocol/sdk/types.js';
 
-// Cloud API configuration
-const CLOUD_API_BASE_URL = 'https://agi-memory-api-3ibabnlfhq-uk.a.run.app';
+// Cloud API configuration. The URL and token come from the environment so
+// nothing deployment-specific lives in the repo, and every request carries
+// the bearer token the API now requires.
+const CLOUD_API_BASE_URL = (process.env.F3IL_CLOUD_API_URL || '').replace(/\/+$/, '');
+const CLOUD_API_TOKEN = (process.env.F3IL_API_TOKEN || '').trim();
+
+if (!CLOUD_API_BASE_URL || !CLOUD_API_TOKEN) {
+  console.error('cloud-memory-server: set F3IL_CLOUD_API_URL and F3IL_API_TOKEN before starting.');
+  process.exit(1);
+}
+if (!CLOUD_API_BASE_URL.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(CLOUD_API_BASE_URL)) {
+  console.error('cloud-memory-server: F3IL_CLOUD_API_URL must be https (the token would travel in clear text).');
+  process.exit(1);
+}
 
 // HTTP client function
 async function apiRequest(endpoint, method = 'GET', body = null) {
@@ -19,6 +31,7 @@ async function apiRequest(endpoint, method = 'GET', body = null) {
     method,
     headers: {
       'Content-Type': 'application/json',
+      'Authorization': `Bearer ${CLOUD_API_TOKEN}`,
     },
   };
 

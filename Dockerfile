@@ -26,6 +26,9 @@ EXPOSE 3000
 # Environment variables
 ENV NODE_ENV=production
 ENV PORT=3000
+# Containers must listen on all interfaces; the app itself defaults to loopback.
+# /api requires F3IL_API_TOKEN (set it as a secret at deploy time).
+ENV HOST=0.0.0.0
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
