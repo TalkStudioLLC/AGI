@@ -23,9 +23,23 @@ hostpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else e
 export F3IL_DATA_DIR="$(hostpath "$TMP/data")"
 export F3IL_SEALED_HOST_DIR="$(hostpath "$TMP/sealed")"
 export F3IL_LITESTREAM_METRICS_PORT="${F3IL_GATE_METRICS_PORT:-19092}"
-unset F3IL_REPLICA_URL F3IL_R2_ACCESS_KEY_ID F3IL_R2_SECRET_ACCESS_KEY F3IL_AGE_RECIPIENT
+unset F3IL_AGE_RECIPIENT
 
-dc() { docker compose -p "$PROJECT" -f "$(hostpath "$ROOT/docker-compose.backup.yml")" --project-directory "$(hostpath "$ROOT")" "$@"; }
+# By default the replica is a local volume. To run the same gate against real
+# object storage (Cloudflare R2), set F3IL_GATE_REPLICA_URL to an s3:// URL
+# under a THROWAWAY path, plus F3IL_R2_ACCESS_KEY_ID / F3IL_R2_SECRET_ACCESS_KEY.
+# The real replica path from .env is never used: compose is given an empty env
+# file below, so nothing is read from the repo's .env.
+if [ -n "${F3IL_GATE_REPLICA_URL:-}" ]; then
+    export F3IL_REPLICA_URL="$F3IL_GATE_REPLICA_URL"
+    echo "replica: object storage (throwaway path)"
+else
+    unset F3IL_REPLICA_URL F3IL_R2_ACCESS_KEY_ID F3IL_R2_SECRET_ACCESS_KEY
+    echo "replica: local volume"
+fi
+: > "$TMP/empty.env"
+
+dc() { docker compose --env-file "$(hostpath "$TMP/empty.env")" -p "$PROJECT" -f "$(hostpath "$ROOT/docker-compose.backup.yml")" --project-directory "$(hostpath "$ROOT")" "$@"; }
 # sqlite3 / age inside the backup image, with the temp folders mounted.
 tool() { docker run --rm -v "$F3IL_DATA_DIR:/data" -v "$F3IL_SEALED_HOST_DIR:/sealed" -v "$(hostpath "$TMP/key"):/key" f3il-backup "$@"; }
 sql() { tool sqlite3 -cmd '.timeout 10000' /data/memory.db "$1"; }
