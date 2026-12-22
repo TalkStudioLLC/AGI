@@ -2,7 +2,7 @@
 
 ## Five pre-registered experiments with an AI co-pilot, a $0 budget, and a rule we never broke: the machine doesn't get to grade its own homework.
 
-*By Tommy Berchtold — built in collaboration with Claude (Anthropic). Every experiment, dataset, and number in this article is reproducible from the open-source repo linked at the end.*
+*By Tommy Berchenbriter — built in collaboration with Claude (Anthropic). Every experiment, dataset, and number in this article is reproducible from the open-source repo linked at the end.*
 
 ---
 
@@ -130,4 +130,4 @@ The instruments are open. The experiment log — every pre-registration, every a
 
 ---
 
-*Tommy Berchtold builds streaming and infrastructure systems. This project began as a question about AGI and turned into a question about honesty. The machine still doesn't know any physics — and that's why the results are believable.*
+*Tommy Berchenbriter builds streaming and infrastructure systems. This project began as a question about AGI and turned into a question about honesty. The machine still doesn't know any physics — and that's why the results are believable.*
