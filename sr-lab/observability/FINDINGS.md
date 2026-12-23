@@ -403,6 +403,6 @@ predates every trace entry, which is how that was caught.
   copied into the repo, so the two copies are no longer identical.
 - `alerts/f3il.rules.yml` holds 11 alert rules (replication down or erroring,
   drill failed or stale, sealed snapshot missing or stale, bridge and backend
-  down, tool errors, orphaned runs). Prometheus loads them. There is no
-  Alertmanager, so a firing alert is visible on Prometheus `/alerts` only;
-  nothing is sent anywhere.
+  down, tool errors, orphaned runs). Prometheus loads them. Since 2026-12-23
+  Alertmanager delivers them to one Telegram chat (see
+  `alerts/alertmanager.example.yml`); a test alert was delivered.
