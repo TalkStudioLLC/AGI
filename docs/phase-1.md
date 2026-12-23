@@ -114,16 +114,22 @@ Details and evidence are in `sr-lab/observability/FINDINGS.md`, "Phase 1 fixes".
 
 ## Not done, not verified
 
-- **Sealed snapshots have not been made for the real database.** They need your
-  age public key. When made, they are written to `sealed-backups/` on this
-  machine; getting them off-site, and the 30-daily / 12-monthly retention, are
-  still to do. Nothing is ever deleted by the script.
+- ~~Sealed snapshots have not been made for the real database.~~ Done
+  2026-12-23: `F3IL_AGE_RECIPIENT` is set, the first snapshot was made (135
+  memories) and the `sealed-nightly` service (`--profile nightly`) makes one
+  every 24 hours. The file starts with the age header and holds no readable
+  database text. **Opening one has not been tested**: only the private key can,
+  and it is not on this machine. Snapshots are written to `sealed-backups/` on
+  this machine; getting them off-site, and the 30-daily / 12-monthly retention,
+  are still to do. Nothing is ever deleted by the script.
 - **Litestream to R2 is not client-side encrypted** (Litestream 0.5 dropped
   `age` support). R2 encrypts at rest, but Cloudflare can read the replica. The
   sealed snapshot is the copy only your key can open.
 - ~~Scrape instead of push (defect 2).~~ Done 2026-12-22: Prometheus scrapes the
   backend, and run totals come from the run database so a restart cannot zero
-  them. See FINDINGS.md defect 2. Four old orphaned runs are now visible.
+  them. See FINDINGS.md defect 2. The four old orphaned runs (3, 20, 24, 25)
+  were marked `failed` by hand on 2026-12-23, after copying the database to
+  `srlab.duckdb.backup-20261223-pre-orphan-fix` in the same volume.
 - **Faro, OpenTelemetry, Alloy, Loki and Tempo** are not started. Faro needs the
   Phase 2 frontend to instrument.
 - **Per-memory "never back up"** needs a schema change and belongs with the
@@ -133,8 +139,12 @@ Details and evidence are in `sr-lab/observability/FINDINGS.md`, "Phase 1 fixes".
   (`F3IL_DRILL_INTERVAL_S`). It is running and its first drill passed, 135 of
   135 from R2.
 - ~~No alert rules.~~ Done 2026-12-22: 11 rules in
-  `sr-lab/observability/alerts/f3il.rules.yml`, loaded by Prometheus. **Nothing
-  delivers them**: there is no Alertmanager, so a firing alert only shows on
-  Prometheus `/alerts`. Choosing where alerts go (email, phone) is still to do.
+  `sr-lab/observability/alerts/f3il.rules.yml`, loaded by Prometheus.
+  Delivery added 2026-12-23: Alertmanager 0.28.1 in the monitoring stack sends
+  them to one Telegram chat (config shape in
+  `sr-lab/observability/alerts/alertmanager.example.yml`; the bot token lives
+  in a file beside the live config and is not in this repo). A test alert
+  posted to Alertmanager was delivered. A real rule firing through Prometheus
+  has not been observed since, because nothing is firing.
 - Claude Desktop reconnecting to the memory server was not checked, and its
   config currently has no entry for it.

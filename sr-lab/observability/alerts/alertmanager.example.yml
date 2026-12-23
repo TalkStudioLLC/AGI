@@ -1,0 +1,22 @@
+# Alertmanager for the F3!L / SR-Lab rules (rules/f3il.rules.yml).
+# Delivery: one Telegram chat. The bot token is read from a file next to this
+# one (telegram-bot-token, gitignored); the chat id is not a secret and is set
+# below. Reload after editing:  docker kill -s HUP alertmanager
+route:
+  receiver: telegram
+  group_by: [alertname]
+  group_wait: 30s        # collect alerts that fire together into one message
+  group_interval: 5m
+  repeat_interval: 12h   # remind twice a day while something stays broken
+
+receivers:
+  - name: telegram
+    telegram_configs:
+      - bot_token_file: /etc/alertmanager/telegram-bot-token
+        chat_id: 0       # your Telegram chat id (a number; not a secret)
+        send_resolved: true
+        parse_mode: ""
+        message: |-
+          {{ if eq .Status "firing" }}FIRING{{ else }}RESOLVED{{ end }}: {{ .CommonLabels.alertname }}{{ if .CommonLabels.severity }} ({{ .CommonLabels.severity }}){{ end }}
+          {{ range .Alerts }}{{ .Annotations.summary }}
+          {{ end }}
