@@ -6,6 +6,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["brain/server.js"],
       "port": 4310
+    },
+    {
+      "name": "vault-dev",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/vault-dev.js"],
+      "port": 4311
     }
   ]
 }

@@ -1,0 +1,16 @@
+{
+  "id": "scout-01",
+  "aircraft": "Scout micro quad (candidate 3)",
+  "autopilot": "BETAFPV F405 AIO",
+  "firmware": "ArduPilot Copter-4.7.3",
+  "release": "aircraft-v0.1",
+  "param_file": "scout_v3.parm",
+  "param_sha256": "replace-with-the-hash-in-the-release-tag",
+  "mavlink_sysid": 4,
+  "mesh_node": "!00000004",
+  "remote_id_serial": "replace-with-the-module-serial",
+  "companion": null,
+  "payload_nodes": [],
+  "operator": "replace-with-operator-or-site",
+  "notes": "Pre-prototype. Not flown. No onboard computer: registered by the ground station."
+}

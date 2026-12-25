@@ -1,0 +1,16 @@
+{
+  "id": "hex-01",
+  "aircraft": "spray hex (candidate 2)",
+  "autopilot": "Pixhawk 6X",
+  "firmware": "ArduPilot Copter-4.7.3",
+  "release": "aircraft-v0.1",
+  "param_file": "hex_v2.parm",
+  "param_sha256": "replace-with-the-hash-in-the-release-tag",
+  "mavlink_sysid": 1,
+  "mesh_node": "!00000001",
+  "remote_id_serial": "replace-with-the-module-serial",
+  "companion": "Jetson Orin Nano Super, hexops",
+  "payload_nodes": [11],
+  "operator": "replace-with-operator-or-site",
+  "notes": "Pre-prototype. Not flown."
+}
