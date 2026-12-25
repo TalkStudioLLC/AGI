@@ -118,6 +118,17 @@ class MemoryManager {
             console.error('🔧 Migrating memories table: adding embedding column (v3)');
             await this.runQuery(`ALTER TABLE memories ADD COLUMN embedding TEXT`);
         }
+        // Phase 2 (vault): a per-memory "never back up" flag. Additive and
+        // defaulted, so older code reading this file is unaffected.
+        if (!columns.some(c => c.name === 'never_backup')) {
+            console.error('🔧 Migrating memories table: adding never_backup column (vault)');
+            try {
+                await this.runQuery(`ALTER TABLE memories ADD COLUMN never_backup INTEGER NOT NULL DEFAULT 0`);
+            } catch (err) {
+                // Two processes share this file; the other one may have just added it.
+                if (!/duplicate column/i.test(String(err && err.message))) throw err;
+            }
+        }
     }
 
     /**
@@ -265,12 +276,12 @@ class MemoryManager {
         const existing = await this.getQuery('SELECT * FROM memories WHERE id = ?', [id]);
         if (!existing) throw new Error(`No memory with id ${id}`);
 
-        const ALLOWED = ['content', 'context', 'type', 'emotional_weight', 'confidence', 'tags'];
+        const ALLOWED = ['content', 'context', 'type', 'emotional_weight', 'confidence', 'tags', 'never_backup'];
         const fields = Object.keys(changes).filter(k => ALLOWED.includes(k) && changes[k] !== undefined);
         if (fields.length === 0) return existing;
 
         const sets = fields.map(f => `${f} = ?`);
-        const values = fields.map(f => changes[f]);
+        const values = fields.map(f => (f === 'never_backup' ? (changes[f] ? 1 : 0) : changes[f]));
 
         // Content changed => the old vector describes text that no longer
         // exists, so recall would match on a memory that isn't there anymore.
@@ -400,6 +411,66 @@ class MemoryManager {
             ).join(', ')}`);
         }
         return results;
+    }
+
+    /**
+     * Vault listing: plain, paged, newest first. Every term of `query` must
+     * appear in content, context or tags. Never returns the raw vectors.
+     */
+    async list({ query = '', context = null, type = null, flagged = null, limit = 50, offset = 0 } = {}) {
+        if (!this.isInitialized) {
+            await this.initialize();
+        }
+        const where = [];
+        const params = [];
+        const terms = [...new Set(String(query).toLowerCase().split(/\s+/).filter(Boolean))].slice(0, 12);
+        for (const term of terms) {
+            where.push(`(lower(content) LIKE ? ESCAPE '\\' OR lower(ifnull(context,'')) LIKE ? ESCAPE '\\' OR lower(ifnull(tags,'')) LIKE ? ESCAPE '\\')`);
+            const p = `%${term.replace(/[\\%_]/g, c => '\\' + c)}%`;
+            params.push(p, p, p);
+        }
+        if (context) { where.push('context = ?'); params.push(context); }
+        if (type) { where.push('type = ?'); params.push(type); }
+        if (flagged === true) where.push('never_backup = 1');
+        if (flagged === false) where.push('never_backup = 0');
+        const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+        const total = (await this.getQuery(`SELECT COUNT(*) AS n FROM memories ${clause}`, params))?.n ?? 0;
+        const rows = await this.allQuery(
+            `SELECT id, content, context, type, emotional_weight, confidence, timestamp, tags, never_backup
+             FROM memories ${clause} ORDER BY timestamp DESC, id LIMIT ? OFFSET ?`,
+            [...params, limit, offset]
+        );
+        return { total, rows };
+    }
+
+    /** Counts the vault shows next to its filters. */
+    async facets() {
+        if (!this.isInitialized) {
+            await this.initialize();
+        }
+        const contexts = await this.allQuery(
+            `SELECT context AS name, COUNT(*) AS count FROM memories GROUP BY context ORDER BY count DESC, name`);
+        const types = await this.allQuery(
+            `SELECT type AS name, COUNT(*) AS count FROM memories GROUP BY type ORDER BY count DESC, name`);
+        const totals = await this.getQuery(
+            `SELECT COUNT(*) AS total, ifnull(SUM(never_backup), 0) AS flagged FROM memories`);
+        return { contexts, types, total: totals?.total ?? 0, flagged: totals?.flagged ?? 0 };
+    }
+
+    /**
+     * Delete one memory. Only the vault (a person, with the token) calls this;
+     * it is not an MCP tool. Reasoning rows that pointed at it are kept and
+     * unlinked. Returns false if there was no such memory.
+     */
+    async remove(id) {
+        if (!this.isInitialized) {
+            await this.initialize();
+        }
+        const result = await this.runQuery('DELETE FROM memories WHERE id = ?', [id]);
+        if (!result.changes) return false;
+        await this.runQuery('UPDATE reasoning_history SET memory_id = NULL WHERE memory_id = ?', [id]);
+        console.error(`🗑️  Deleted memory ${id}`);
+        return true;
     }
 
     async getMemoriesByType(type, limit = 50) {

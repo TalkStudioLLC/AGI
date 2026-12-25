@@ -58,6 +58,9 @@ try {
     const bridgeRoutes = [
         ['GET', '/metrics'], ['GET', '/activity'],
         ['GET', `/recall?query=${SECRET}`], ['POST', '/remember', rememberBody],
+        // Vault routes (Phase 2).
+        ['GET', '/memories'], ['PATCH', '/memories/some-id', JSON.stringify({ never_backup: true })],
+        ['DELETE', '/memories/some-id'],
     ];
     for (const [method, path, body] of bridgeRoutes) {
         const label = `bridge ${method} ${path.split('?')[0]}`;

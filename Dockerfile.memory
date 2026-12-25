@@ -36,6 +36,7 @@ RUN npm ci --omit=dev --no-audit --no-fund \
 COPY mcp-server.js ./
 COPY memory-http.js ./
 COPY src ./src
+COPY vault ./vault
 
 # /data is the bind-mounted host folder (the AGI repo):
 #   /data/memory.db      — the same single SQLite file as host-node mode

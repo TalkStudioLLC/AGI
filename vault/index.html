@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>F3IL memory vault</title>
+<link rel="stylesheet" href="/vault/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Memory vault</h1>
+    <p class="sub">Everything F3IL remembers, on this machine.</p>
+  </div>
+  <dl class="stats" id="stats" hidden>
+    <div><dt>Memories</dt><dd id="stat-total">0</dd></div>
+    <div><dt>Never back up</dt><dd id="stat-flagged">0</dd></div>
+  </dl>
+  <button type="button" class="ghost" id="lock" hidden>Lock</button>
+</header>
+
+<main>
+  <section id="gate" class="gate" hidden>
+    <h2>Unlock the vault</h2>
+    <p>Paste the F3IL API token. It stays in this browser tab and is forgotten when the tab closes.</p>
+    <form id="gate-form" autocomplete="off">
+      <label for="token">API token</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false" required>
+      <button type="submit">Unlock</button>
+    </form>
+    <p class="error" id="gate-error" role="alert" hidden></p>
+  </section>
+
+  <section id="vault" hidden>
+    <p class="notice" id="flag-notice">
+      Backups do not honour "never back up" yet. A flagged memory is still included in the R2 replica and in sealed snapshots until that part of Phase 2 is built.
+    </p>
+    <form class="filters" id="filters" autocomplete="off">
+      <label class="grow">
+        <span>Search</span>
+        <input id="q" type="search" placeholder="Words in the text, context or tags" spellcheck="false">
+      </label>
+      <label>
+        <span>Context</span>
+        <select id="f-context"><option value="">All</option></select>
+      </label>
+      <label>
+        <span>Type</span>
+        <select id="f-type"><option value="">All</option></select>
+      </label>
+      <label>
+        <span>Backup</span>
+        <select id="f-flagged">
+          <option value="">All</option>
+          <option value="true">Never back up</option>
+          <option value="false">Backed up</option>
+        </select>
+      </label>
+    </form>
+    <p class="count" id="count" aria-live="polite"></p>
+    <p class="error" id="list-error" role="alert" hidden></p>
+    <ol class="list" id="list"></ol>
+    <button type="button" class="ghost more" id="more" hidden>Show more</button>
+  </section>
+</main>
+
+<template id="row">
+  <li class="mem">
+    <div class="meta">
+      <span class="ctx"></span>
+      <span class="type"></span>
+      <time></time>
+      <span class="flag" hidden>Never back up</span>
+    </div>
+    <p class="content"></p>
+    <p class="tags" hidden></p>
+    <form class="edit" hidden autocomplete="off">
+      <label><span>Text</span><textarea class="e-content" rows="6" required></textarea></label>
+      <div class="pair">
+        <label><span>Context</span><input class="e-context" type="text" maxlength="200" required></label>
+        <label><span>Tags</span><input class="e-tags" type="text" maxlength="2000"></label>
+      </div>
+      <div class="actions">
+        <button type="submit">Save</button>
+        <button type="button" class="ghost e-cancel">Cancel</button>
+      </div>
+    </form>
+    <p class="error row-error" role="alert" hidden></p>
+    <div class="actions row-actions">
+      <button type="button" class="ghost a-expand" hidden>Show all</button>
+      <button type="button" class="ghost a-edit">Edit</button>
+      <button type="button" class="ghost a-flag"></button>
+      <button type="button" class="ghost danger a-delete">Delete</button>
+      <span class="confirm" hidden>
+        Delete this memory for good?
+        <button type="button" class="danger a-confirm">Delete</button>
+        <button type="button" class="ghost a-keep">Keep</button>
+      </span>
+    </div>
+  </li>
+</template>
+
+<script src="/vault/app.js"></script>
+</body>
+</html>

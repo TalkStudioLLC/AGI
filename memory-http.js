@@ -23,21 +23,30 @@
  *   POST /remember  { content, context?, type?, emotional_weight?, confidence?, tags? }  (auth)
  *   GET  /recall?query=..&context=..&limit=..                                             (auth)
  *
+ * Vault (Phase 2) — a person managing their own memories from the page at /vault:
+ *   GET    /vault, /vault/app.js, /vault/style.css   static page; holds no memory data, no auth
+ *   GET    /memories?query=&context=&type=&flagged=&limit=&offset=                        (auth)
+ *   PATCH  /memories/:id  { content?, context?, type?, emotional_weight?, confidence?, tags?, never_backup? }  (auth)
+ *   DELETE /memories/:id                                                                  (auth)
+ *
  * Auth: every endpoint except /health needs `Authorization: Bearer <token>`
  * (see src/utils/auth.js). The listener binds to 127.0.0.1 unless
  * MEMORY_HTTP_HOST says otherwise (the container sets 0.0.0.0 and compose
  * publishes the port on the host's loopback only).
  *
- * This is additive and side-effect-free for F3!L: it never deletes or mutates
- * existing memories, only appends.
+ * /remember and /recall are additive: they only append and read. The vault
+ * routes are the one place a memory is edited or deleted, and only by whoever
+ * holds the token. They are not MCP tools, so F3!L cannot rewrite itself.
  */
 
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { appendFile } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MemoryManager } from './src/memory/manager.js';
 import { loadToken, isAuthorized } from './src/utils/auth.js';
+import { CONTEXT as DRONE_CONTEXT, TRACKED_FIELDS, currentFleet, isMissing } from './src/drones/registry.js';
 
 const PORT = parseInt(process.env.MEMORY_HTTP_PORT || '4300', 10);
 const HOST = process.env.MEMORY_HTTP_HOST || '127.0.0.1';
@@ -46,6 +55,54 @@ const DB_PATH = process.env.F3IL_DB_PATH || './memory.db';
 const ACTIVITY_LOG = process.env.F3IL_ACTIVITY_LOG || join(dirname(DB_PATH), 'f3il-activity.jsonl');
 
 const { token: API_TOKEN, source: TOKEN_SOURCE, created: TOKEN_CREATED } = loadToken(DB_PATH);
+
+// The vault page: three fixed files, looked up by exact path (no path joining
+// from the request, so nothing outside this list can be served).
+const VAULT_DIR = join(dirname(fileURLToPath(import.meta.url)), 'vault');
+const VAULT_FILES = {
+    '/vault': ['index.html', 'text/html; charset=utf-8'],
+    '/vault/': ['index.html', 'text/html; charset=utf-8'],
+    '/vault/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+    '/vault/style.css': ['style.css', 'text/css; charset=utf-8'],
+};
+const VAULT_HEADERS = {
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-store',
+};
+const MEMORY_ID = /^\/memories\/([A-Za-z0-9-]{1,64})$/;
+
+/** Validate a vault edit. Returns { changes } or { error }. */
+function parseEdit(body) {
+    const changes = {};
+    if (body.content !== undefined) {
+        if (typeof body.content !== 'string' || !body.content.trim()) return { error: 'content must be a non-empty string' };
+        if (body.content.length > 100_000) return { error: 'content is too long' };
+        changes.content = body.content;
+    }
+    for (const f of ['context', 'type']) {
+        if (body[f] === undefined) continue;
+        if (typeof body[f] !== 'string' || !body[f].trim() || body[f].length > 200) return { error: `${f} must be a short non-empty string` };
+        changes[f] = body[f].trim();
+    }
+    if (body.tags !== undefined) {
+        if (body.tags !== null && (typeof body.tags !== 'string' || body.tags.length > 2000)) return { error: 'tags must be a string or null' };
+        changes.tags = body.tags === '' ? null : body.tags;
+    }
+    for (const f of ['emotional_weight', 'confidence']) {
+        if (body[f] === undefined) continue;
+        const n = Number(body[f]);
+        if (typeof body[f] === 'boolean' || body[f] === null || !Number.isFinite(n) || n < -1 || n > 1) return { error: `${f} must be a number between -1 and 1` };
+        changes[f] = n;
+    }
+    if (body.never_backup !== undefined) {
+        if (typeof body.never_backup !== 'boolean') return { error: 'never_backup must be true or false' };
+        changes.never_backup = body.never_backup;
+    }
+    if (Object.keys(changes).length === 0) return { error: 'nothing to change' };
+    return { changes };
+}
 
 /** Length only — memory text and queries never go into the activity trace. */
 function traceLen(s) {
@@ -97,7 +154,7 @@ async function buildMetrics() {
     // Seed every known tool at 0 so counters are always present — otherwise a
     // tool with no calls yet is absent from the scrape and Grafana keeps
     // showing its last non-null value (a stale count) instead of 0.
-    const KNOWN_TOOLS = ['recall', 'remember', 'reason', 'reflect', 'assess_confidence'];
+    const KNOWN_TOOLS = ['recall', 'remember', 'reason', 'reflect', 'assess_confidence', 'revise', 'forget'];
     // `src` separates F3!L's own Claude Desktop tool calls ("desktop": the MCP
     // tracer writes no src) from calls that came through this bridge
     // ("bridge": the SR-lab backend, or a test). Without it a smoke test is
@@ -143,6 +200,11 @@ async function buildMetrics() {
     L.push('# HELP f3il_memories_total Rows currently in memory.db');
     L.push('# TYPE f3il_memories_total gauge');
     L.push(`f3il_memories_total ${memories}`);
+    let flagged = 0;
+    try { flagged = (await manager.getQuery('SELECT ifnull(SUM(never_backup), 0) AS n FROM memories'))?.n ?? 0; } catch { /* */ }
+    L.push('# HELP f3il_memories_never_backup Memories flagged "never back up" in the vault');
+    L.push('# TYPE f3il_memories_never_backup gauge');
+    L.push(`f3il_memories_never_backup ${flagged}`);
     // Backups (Phase 1). 0 = never run, so "no restore test in 30 days" and
     // "never tested" both alert on the same expression.
     const drill = await readStatus('.f3il-restore-drill.json');
@@ -160,6 +222,41 @@ async function buildMetrics() {
     L.push('# HELP f3il_backup_sealed_last_success_timestamp_seconds Unix time of the last sealed (age-encrypted) snapshot (0 = never)');
     L.push('# TYPE f3il_backup_sealed_last_success_timestamp_seconds gauge');
     L.push(`f3il_backup_sealed_last_success_timestamp_seconds ${sealed?.ok === true ? num(sealed.ts) : 0}`);
+    // Drone registry (docs/drone-registration.md): the current registration of
+    // each aircraft, read from the "drone-registry" memories. A handful of
+    // aircraft, so the per-aircraft labels stay small.
+    let fleet = [];
+    try {
+        const rows = await manager.allQuery('SELECT content FROM memories WHERE context = ?', [DRONE_CONTEXT]);
+        fleet = currentFleet(rows.map(r => r.content));
+    } catch { /* registry unreadable: report an empty fleet */ }
+    const lv = v => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const shortHash = v => (isMissing(v) ? 'none' : [].concat(v).map(h => String(h).slice(0, 12)).join('+'));
+    L.push('# HELP f3il_drones_registered Aircraft with a current registration in F3IL memory');
+    L.push('# TYPE f3il_drones_registered gauge');
+    L.push(`f3il_drones_registered ${fleet.length}`);
+    L.push('# HELP f3il_drone_info Current registration of an aircraft (value is always 1; the labels carry the record)');
+    L.push('# TYPE f3il_drone_info gauge');
+    for (const { record: r } of fleet) {
+        L.push(`f3il_drone_info{id="${lv(r.id)}",aircraft="${lv(r.aircraft ?? 'unknown')}",autopilot="${lv(r.autopilot ?? 'unknown')}",` +
+            `firmware="${lv(r.firmware ?? 'unknown')}",release="${isMissing(r.release) ? 'none' : lv(r.release)}",` +
+            `param_sha="${lv(shortHash(r.param_sha256))}",sysid="${isMissing(r.mavlink_sysid) ? 'none' : lv(r.mavlink_sysid)}",` +
+            `companion="${isMissing(r.companion) ? 'no' : 'yes'}"} 1`);
+    }
+    L.push('# HELP f3il_drone_registration_revision Revision number of the aircraft\'s current registration');
+    L.push('# TYPE f3il_drone_registration_revision gauge');
+    for (const reg of fleet) L.push(`f3il_drone_registration_revision{id="${lv(reg.record.id)}"} ${num(reg.revision)}`);
+    L.push('# HELP f3il_drone_registered_timestamp_seconds Unix time the aircraft\'s current registration was written');
+    L.push('# TYPE f3il_drone_registered_timestamp_seconds gauge');
+    for (const reg of fleet) {
+        const t = Date.parse(reg.registered_at);
+        L.push(`f3il_drone_registered_timestamp_seconds{id="${lv(reg.record.id)}"} ${Number.isFinite(t) ? Math.floor(t / 1000) : 0}`);
+    }
+    L.push('# HELP f3il_drone_field_missing 1 if the registration lacks this field or still holds an example placeholder');
+    L.push('# TYPE f3il_drone_field_missing gauge');
+    for (const { record: r } of fleet) {
+        for (const f of TRACKED_FIELDS) L.push(`f3il_drone_field_missing{id="${lv(r.id)}",field="${f}"} ${isMissing(r[f]) ? 1 : 0}`);
+    }
     L.push('# HELP memory_bridge_up 1 if the memory bridge is serving');
     L.push('# TYPE memory_bridge_up gauge');
     L.push('memory_bridge_up 1');
@@ -201,6 +298,14 @@ const server = http.createServer(async (req, res) => {
     try {
         if (req.method === 'GET' && url.pathname === '/health') {
             return send(res, 200, { ok: true });
+        }
+
+        // The vault page itself: static files with no memory data in them.
+        if (req.method === 'GET' && VAULT_FILES[url.pathname]) {
+            const [file, type] = VAULT_FILES[url.pathname];
+            const body = await readFile(join(VAULT_DIR, file));
+            res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length, ...VAULT_HEADERS });
+            return res.end(body);
         }
 
         // Everything below touches memory or its trace: token required.
@@ -263,6 +368,56 @@ const server = http.createServer(async (req, res) => {
             }
             recordActivity('recall', { ctx: context, len: traceLen(query), out: results.length, ms: Date.now() - t0 });
             return send(res, 200, { ok: true, count: results.length, results });
+        }
+
+        if (req.method === 'GET' && url.pathname === '/memories') {
+            const q = url.searchParams;
+            const int = (name, dflt, max) => {
+                const n = parseInt(q.get(name) ?? '', 10);
+                return Number.isFinite(n) && n >= 0 ? Math.min(n, max) : dflt;
+            };
+            const flagged = q.get('flagged') === 'true' ? true : q.get('flagged') === 'false' ? false : null;
+            const { total, rows } = await manager.list({
+                query: (q.get('query') || '').slice(0, 500),
+                context: q.get('context') || null,
+                type: q.get('type') || null,
+                flagged,
+                limit: Math.max(1, int('limit', 50, 200)),
+                offset: int('offset', 0, 1_000_000),
+            });
+            const memories = rows.map(r => ({ ...r, never_backup: r.never_backup === 1 }));
+            return send(res, 200, { ok: true, total, count: memories.length, memories, facets: await manager.facets() });
+        }
+
+        const idMatch = MEMORY_ID.exec(url.pathname);
+        if (idMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
+            const id = idMatch[1];
+            const t0 = Date.now();
+            const tool = req.method === 'PATCH' ? 'revise' : 'forget';
+            let parsed = null;
+            if (req.method === 'PATCH') {
+                let body;
+                try { body = await readJson(req); } catch { return send(res, 400, { error: 'body must be JSON' }); }
+                parsed = parseEdit(body && typeof body === 'object' ? body : {});
+                if (parsed.error) return send(res, 400, { error: parsed.error });
+            }
+            const existing = await manager.getQuery('SELECT id FROM memories WHERE id = ?', [id]);
+            if (!existing) return send(res, 404, { error: 'no such memory' });
+            try {
+                if (req.method === 'PATCH') {
+                    const row = await manager.update(id, parsed.changes);
+                    const { embedding, ...memory } = row;
+                    // Field names only: the trace never holds memory text.
+                    recordActivity(tool, { id, fields: Object.keys(parsed.changes).join(','), ms: Date.now() - t0 });
+                    return send(res, 200, { ok: true, memory: { ...memory, never_backup: memory.never_backup === 1 } });
+                }
+                await manager.remove(id);
+                recordActivity(tool, { id, ms: Date.now() - t0 });
+                return send(res, 200, { ok: true, id });
+            } catch (err) {
+                recordActivity(tool, { ok: false, id, ms: Date.now() - t0, err: err && err.message });
+                throw err;
+            }
         }
 
         return send(res, 404, { error: 'not found' });
