@@ -21,6 +21,7 @@
     "test:phase1": "node tests/phase1-instrumentation.js",
     "test:restore-drill": "bash tests/phase1-gate.sh",
     "test:vault": "node tests/phase2-vault.js",
+    "test:drones": "node tests/drone-registry.js",
     "vault:dev": "node scripts/vault-dev.js",
     "drone:register": "node scripts/register-drone.js",
     "scrub:activity": "node scripts/scrub-activity-log.js",

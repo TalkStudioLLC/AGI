@@ -36,12 +36,12 @@ One JSON file per aircraft. Start from `examples/drones/hex-01.json` or
 
 | Field | Required | What to put |
 |---|---|---|
-| `id` | yes | Fleet id, lower case: `hex-01`, `scout-01`. Never reuse an id |
+| `id` | yes | Fleet id, lower case: `hex-01`, `scout-01` (`hx-1`, not `HX-1`). Never reuse an id |
 | `aircraft` | yes | Airframe, for example `spray hex (candidate 2)` |
 | `autopilot` | yes | `Pixhawk 6X` or `BETAFPV F405 AIO` |
 | `firmware` | yes | The ArduPilot tag, for example `ArduPilot Copter-4.7.3` |
-| `release` | no | The `aircraft-vX.Y` git tag the aircraft is built from |
-| `param_file`, `param_sha256` | no | The aircraft's parameter file and its hash from the release tag |
+| `release` | no | The `aircraft-vX.Y` git tag the aircraft is built from. Leave it out until the first release tag exists |
+| `param_file`, `param_sha256` | no | The aircraft's parameter file and its hash. An aircraft that loads several files (fleet-common, then its own) gives both as lists in load order |
 | `mavlink_sysid` | no | `SYSID_THISMAV` |
 | `mesh_node` | no | The Meshtastic node id, for example `!a1b2c3d4` |
 | `remote_id_serial` | no | The serial the Remote ID module broadcasts |
@@ -120,6 +120,30 @@ the highest revision is the current one.
 
 To retire an aircraft, register it once more with `notes` saying it is retired
 and when. Do not reuse its id.
+
+## Fleet dashboard
+
+The bridge reports the current registration of every aircraft on `/metrics`:
+
+| Metric | Meaning |
+|---|---|
+| `f3il_drones_registered` | aircraft with a current registration |
+| `f3il_drone_info{id, aircraft, autopilot, firmware, release, param_sha, sysid, companion}` | one series per aircraft, value 1 |
+| `f3il_drone_registration_revision{id}` | revision of the current registration |
+| `f3il_drone_registered_timestamp_seconds{id}` | when it was written |
+| `f3il_drone_field_missing{id, field}` | 1 if `release`, `param_sha256`, `mavlink_sysid`, `mesh_node`, `remote_id_serial` or `operator` is absent or still an example placeholder |
+
+The Grafana dashboard **F3IL fleet registry**
+(`sr-lab/observability/dashboards/f3il-fleet.json`, uid `f3il-fleet`) is built
+on them: fleet size, airframe types, firmware versions in use, airframe types
+whose aircraft carry different parameter hashes, incomplete records, the fleet
+table, a per-aircraft grid of missing fields, and registration revisions over
+time. It stays empty until the bridge built from this code is running and an
+aircraft is registered.
+
+Do not point Prometheus at a throwaway bridge to try the dashboard: the backup
+alert rules are not limited to one job, and a bridge with no restore drill
+behind it sets them off.
 
 ## What gets stored, and where it goes
 

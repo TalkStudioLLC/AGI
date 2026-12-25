@@ -46,6 +46,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MemoryManager } from './src/memory/manager.js';
 import { loadToken, isAuthorized } from './src/utils/auth.js';
+import { CONTEXT as DRONE_CONTEXT, TRACKED_FIELDS, currentFleet, isMissing } from './src/drones/registry.js';
 
 const PORT = parseInt(process.env.MEMORY_HTTP_PORT || '4300', 10);
 const HOST = process.env.MEMORY_HTTP_HOST || '127.0.0.1';
@@ -221,6 +222,41 @@ async function buildMetrics() {
     L.push('# HELP f3il_backup_sealed_last_success_timestamp_seconds Unix time of the last sealed (age-encrypted) snapshot (0 = never)');
     L.push('# TYPE f3il_backup_sealed_last_success_timestamp_seconds gauge');
     L.push(`f3il_backup_sealed_last_success_timestamp_seconds ${sealed?.ok === true ? num(sealed.ts) : 0}`);
+    // Drone registry (docs/drone-registration.md): the current registration of
+    // each aircraft, read from the "drone-registry" memories. A handful of
+    // aircraft, so the per-aircraft labels stay small.
+    let fleet = [];
+    try {
+        const rows = await manager.allQuery('SELECT content FROM memories WHERE context = ?', [DRONE_CONTEXT]);
+        fleet = currentFleet(rows.map(r => r.content));
+    } catch { /* registry unreadable: report an empty fleet */ }
+    const lv = v => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const shortHash = v => (isMissing(v) ? 'none' : [].concat(v).map(h => String(h).slice(0, 12)).join('+'));
+    L.push('# HELP f3il_drones_registered Aircraft with a current registration in F3IL memory');
+    L.push('# TYPE f3il_drones_registered gauge');
+    L.push(`f3il_drones_registered ${fleet.length}`);
+    L.push('# HELP f3il_drone_info Current registration of an aircraft (value is always 1; the labels carry the record)');
+    L.push('# TYPE f3il_drone_info gauge');
+    for (const { record: r } of fleet) {
+        L.push(`f3il_drone_info{id="${lv(r.id)}",aircraft="${lv(r.aircraft ?? 'unknown')}",autopilot="${lv(r.autopilot ?? 'unknown')}",` +
+            `firmware="${lv(r.firmware ?? 'unknown')}",release="${isMissing(r.release) ? 'none' : lv(r.release)}",` +
+            `param_sha="${lv(shortHash(r.param_sha256))}",sysid="${isMissing(r.mavlink_sysid) ? 'none' : lv(r.mavlink_sysid)}",` +
+            `companion="${isMissing(r.companion) ? 'no' : 'yes'}"} 1`);
+    }
+    L.push('# HELP f3il_drone_registration_revision Revision number of the aircraft\'s current registration');
+    L.push('# TYPE f3il_drone_registration_revision gauge');
+    for (const reg of fleet) L.push(`f3il_drone_registration_revision{id="${lv(reg.record.id)}"} ${num(reg.revision)}`);
+    L.push('# HELP f3il_drone_registered_timestamp_seconds Unix time the aircraft\'s current registration was written');
+    L.push('# TYPE f3il_drone_registered_timestamp_seconds gauge');
+    for (const reg of fleet) {
+        const t = Date.parse(reg.registered_at);
+        L.push(`f3il_drone_registered_timestamp_seconds{id="${lv(reg.record.id)}"} ${Number.isFinite(t) ? Math.floor(t / 1000) : 0}`);
+    }
+    L.push('# HELP f3il_drone_field_missing 1 if the registration lacks this field or still holds an example placeholder');
+    L.push('# TYPE f3il_drone_field_missing gauge');
+    for (const { record: r } of fleet) {
+        for (const f of TRACKED_FIELDS) L.push(`f3il_drone_field_missing{id="${lv(r.id)}",field="${f}"} ${isMissing(r[f]) ? 1 : 0}`);
+    }
     L.push('# HELP memory_bridge_up 1 if the memory bridge is serving');
     L.push('# TYPE memory_bridge_up gauge');
     L.push('memory_bridge_up 1');

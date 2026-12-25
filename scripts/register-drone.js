@@ -19,14 +19,13 @@
  */
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
+import { CONTEXT, MARK, parseRegistration } from '../src/drones/registry.js';
 
-const CONTEXT = 'drone-registry';
 const REQUIRED = ['id', 'aircraft', 'autopilot', 'firmware'];
 const KNOWN = [...REQUIRED, 'release', 'param_file', 'param_sha256', 'mavlink_sysid', 'mesh_node',
                'remote_id_serial', 'companion', 'payload_nodes', 'operator', 'notes'];
 // A registration describes an aircraft. It must not carry credentials.
 const SECRET_NAME = /(token|secret|password|passwd|api[_-]?key|private[_-]?key|credential)/i;
-const MARK = 'REGISTRATION_JSON: ';
 
 function die(message) { console.error(`register-drone: ${message}`); process.exit(1); }
 
@@ -39,7 +38,9 @@ let reg;
 try { reg = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { die(`cannot read ${file}: ${e.message}`); }
 if (!reg || typeof reg !== 'object' || Array.isArray(reg)) die('the registration file must hold one JSON object');
 for (const k of REQUIRED) if (typeof reg[k] !== 'string' || !reg[k].trim()) die(`"${k}" is required`);
-if (!/^[a-z0-9][a-z0-9-]{1,31}$/.test(reg.id)) die('"id" must be 2 to 32 characters: lower-case letters, digits and hyphens');
+if (!/^[a-z0-9][a-z0-9-]{1,31}$/.test(reg.id)) {
+    die(`"id" must be 2 to 32 characters: lower-case letters, digits and hyphens ("${String(reg.id).toLowerCase()}", not "${reg.id}")`);
+}
 for (const k of Object.keys(reg)) {
     if (SECRET_NAME.test(k)) die(`"${k}" looks like a credential; a registration must not carry one`);
     if (!KNOWN.includes(k)) die(`unknown field "${k}" (known: ${KNOWN.join(', ')})`);
@@ -69,12 +70,8 @@ async function previous() {
     const found = await call(`/recall?${q}`, { method: 'GET' });
     const mine = [];
     for (const m of found.results || []) {
-        const at = String(m.content || '').indexOf(MARK);
-        if (at < 0) continue;
-        try {
-            const parsed = JSON.parse(m.content.slice(at + MARK.length));
-            if (parsed?.record?.id === record.id) mine.push({ memory: m.id, ...parsed });
-        } catch { /* not a registration */ }
+        const parsed = parseRegistration(m.content);
+        if (parsed && parsed.record.id === record.id) mine.push({ memory: m.id, ...parsed });
     }
     return mine.sort((a, b) => (b.revision || 0) - (a.revision || 0));
 }
