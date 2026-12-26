@@ -90,3 +90,6 @@ __pycache__/
 .f3il-sealed-backup.json
 sealed-backups/
 *.age
+
+# Outside heartbeat ping address (dead man's switch)
+heartbeat-url

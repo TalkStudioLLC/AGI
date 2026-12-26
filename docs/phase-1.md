@@ -148,3 +148,22 @@ Details and evidence are in `sr-lab/observability/FINDINGS.md`, "Phase 1 fixes".
   has not been observed since, because nothing is firing.
 - Claude Desktop reconnecting to the memory server was not checked, and its
   config currently has no entry for it.
+
+## Outside heartbeat (prepared, not switched on)
+
+Prometheus and Alertmanager run on the machine they watch, so a dead machine
+sends nothing. The fix is a dead man's switch:
+
+- `sr-lab/observability/alerts/f3il.heartbeat.rules.yml` holds `Watchdog`, an
+  alert that always fires.
+- `alertmanager.example.yml` routes it to a `heartbeat` receiver that calls a
+  ping address every 5 minutes and keeps it away from Telegram.
+- The ping address belongs to a check on an outside service (for example
+  healthchecks.io: period 5 minutes, grace 10 minutes, alert to Telegram or
+  email). Save it as one line in `heartbeat-url` beside the live
+  `alertmanager.yml`.
+
+All three go in together: the rule without the route would message Telegram
+twice a day. Both files pass `promtool check rules` and `amtool check-config`.
+Nothing is live until the check exists and its address is saved.
+

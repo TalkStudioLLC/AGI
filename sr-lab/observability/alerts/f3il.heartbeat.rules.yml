@@ -1,0 +1,16 @@
+# Dead man's switch. This alert fires all the time, on purpose. Alertmanager
+# forwards it every few minutes to a check on an OUTSIDE service; when the
+# machine, Docker, Prometheus or Alertmanager dies, the pings stop and the
+# outside service raises the alarm. Without it, a dead machine is silent.
+#
+# Load this file only together with the "heartbeat" route and receiver in
+# alertmanager.example.yml. Without that route the default receiver would get
+# a message about it twice a day.
+groups:
+  - name: f3il-heartbeat
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels: { severity: none }
+        annotations:
+          summary: Always firing. Proves Prometheus and Alertmanager are alive.

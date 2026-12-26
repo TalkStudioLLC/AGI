@@ -14,6 +14,8 @@
     q: $('q'), fContext: $('f-context'), fType: $('f-type'), fFlagged: $('f-flagged'),
     count: $('count'), listError: $('list-error'), list: $('list'), more: $('more'),
     row: $('row'),
+    talk: $('talk'), askForm: $('ask-form'), askInput: $('ask-input'), askSend: $('ask-send'),
+    askClear: $('ask-clear'), askStatus: $('ask-status'), askError: $('ask-error'), turn: $('turn'),
   };
 
   let token = sessionStorage.getItem(KEY) || '';
@@ -42,6 +44,7 @@
     token = '';
     sessionStorage.removeItem(KEY);
     els.list.replaceChildren();
+    resetTalk();
     show(els.vault, false); show(els.stats, false); show(els.lock, false);
     show(els.gate, true);
     fail(els.gateError, message);
@@ -181,6 +184,95 @@
 
     return li;
   }
+
+  // ── Ask F3IL: the local agent (POST /chat). The conversation lives in this
+  // page only; an exchange reaches memory only through "Save to memory".
+  let history = [];
+
+  function resetTalk() {
+    history = [];
+    els.talk.replaceChildren();
+    show(els.askClear, false);
+    fail(els.askError, '');
+    els.askStatus.textContent = '';
+  }
+
+  function addTurn(who, text) {
+    const li = els.turn.content.firstElementChild.cloneNode(true);
+    li.classList.add(who === 'You' ? 'mine' : 'theirs');
+    li.querySelector('.who').textContent = who;
+    li.querySelector('.said').textContent = text;
+    els.talk.append(li);
+    li.scrollIntoView({ block: 'nearest' });
+    return li;
+  }
+
+  function addAnswer(question, data) {
+    const li = addTurn('F3IL', data.reply);
+    li.querySelector('.who').textContent = `F3IL · ${data.model} · ${((data.recall_ms + data.model_ms) / 1000).toFixed(1)} s`;
+    if (data.sources.length) {
+      const details = li.querySelector('.sources');
+      details.querySelector('summary').textContent =
+        `${data.sources.length} ${data.sources.length === 1 ? 'memory' : 'memories'} recalled`;
+      const list = details.querySelector('ol');
+      for (const s of data.sources) {
+        const item = document.createElement('li');
+        const ctx = document.createElement('span');
+        ctx.className = 'ctx';
+        ctx.textContent = s.context || 'no context';
+        item.append(ctx, ` ${s.snippet}`);
+        list.append(item);
+      }
+      show(details, true);
+    }
+    const save = li.querySelector('.t-save');
+    const saved = li.querySelector('.t-saved');
+    show(li.querySelector('.turn-actions'), true);
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      saved.textContent = '';
+      try {
+        await api('/remember', { method: 'POST', body: JSON.stringify({
+          content: `Conversation with F3IL (local model ${data.model}).\nQuestion: ${question}\nAnswer: ${data.reply}`,
+          context: 'conversation', type: 'episodic', tags: 'chat,local-agent',
+        }) });
+        show(save, false);
+        saved.textContent = 'Saved to memory.';
+        load(true);
+      } catch (err) {
+        save.disabled = false;
+        if (err instanceof AuthError) lock(err.message); else saved.textContent = err.message;
+      }
+    });
+  }
+
+  els.askForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const message = els.askInput.value.trim();
+    if (!message) return;
+    fail(els.askError, '');
+    addTurn('You', message);
+    show(els.askClear, true);
+    els.askInput.value = '';
+    els.askSend.disabled = true;
+    els.askStatus.textContent = 'Thinking. The first answer can take a minute while the model loads.';
+    try {
+      const data = await api('/chat', { method: 'POST', body: JSON.stringify({ message, history }) });
+      history.push({ role: 'user', content: message }, { role: 'assistant', content: data.reply });
+      addAnswer(message, data);
+    } catch (err) {
+      if (err instanceof AuthError) { lock(err.message); return; }
+      fail(els.askError, err.message);
+      els.askInput.value = message;
+    } finally {
+      els.askSend.disabled = false;
+      els.askStatus.textContent = '';
+    }
+  });
+  els.askInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); els.askForm.requestSubmit(); }
+  });
+  els.askClear.addEventListener('click', resetTalk);
 
   function describe() {
     const shown = els.list.children.length;

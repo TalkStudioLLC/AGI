@@ -93,6 +93,9 @@ services:
       - MEMORY_HTTP_PORT=4300
       - MEMORY_HTTP_HOST=0.0.0.0   # inside the container; published on host loopback only
       - F3IL_API_TOKEN=${F3IL_API_TOKEN:?set F3IL_API_TOKEN in .env (see .env.example)}
+      # Local agent (POST /chat): Ollama on the host, never an outside service.
+      - F3IL_OLLAMA_URL=${F3IL_OLLAMA_URL:-http://host.docker.internal:11434}
+      - F3IL_CHAT_MODEL=${F3IL_CHAT_MODEL:-gemma3:12b}
     volumes:
       - .:/data                   # same memory.db + .model-cache as F3!L
     ports:
