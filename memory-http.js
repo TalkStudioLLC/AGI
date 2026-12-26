@@ -46,6 +46,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MemoryManager } from './src/memory/manager.js';
 import { loadToken, isAuthorized } from './src/utils/auth.js';
+import { answer, parseChat, ModelUnavailable, CHAT_MODEL, OLLAMA_URL } from './src/agent/chat.js';
 import { CONTEXT as DRONE_CONTEXT, TRACKED_FIELDS, currentFleet, isMissing } from './src/drones/registry.js';
 
 const PORT = parseInt(process.env.MEMORY_HTTP_PORT || '4300', 10);
@@ -154,7 +155,7 @@ async function buildMetrics() {
     // Seed every known tool at 0 so counters are always present — otherwise a
     // tool with no calls yet is absent from the scrape and Grafana keeps
     // showing its last non-null value (a stale count) instead of 0.
-    const KNOWN_TOOLS = ['recall', 'remember', 'reason', 'reflect', 'assess_confidence', 'revise', 'forget'];
+    const KNOWN_TOOLS = ['recall', 'remember', 'reason', 'reflect', 'assess_confidence', 'revise', 'forget', 'chat'];
     // `src` separates F3!L's own Claude Desktop tool calls ("desktop": the MCP
     // tracer writes no src) from calls that came through this bridge
     // ("bridge": the SR-lab backend, or a test). Without it a smoke test is
@@ -389,6 +390,25 @@ const server = http.createServer(async (req, res) => {
             return send(res, 200, { ok: true, total, count: memories.length, memories, facets: await manager.facets() });
         }
 
+        // The local agent: recall, then ask the model on this machine. Reads
+        // memory only; saving an exchange is a separate /remember call.
+        if (req.method === 'POST' && url.pathname === '/chat') {
+            const t0 = Date.now();
+            let body;
+            try { body = await readJson(req); } catch { return send(res, 400, { error: 'body must be JSON' }); }
+            const parsed = parseChat(body);
+            if (parsed.error) return send(res, 400, { error: parsed.error });
+            try {
+                const out = await answer(manager, parsed);
+                recordActivity('chat', { len: traceLen(parsed.message), out: out.sources.length, ms: Date.now() - t0 });
+                return send(res, 200, { ok: true, ...out });
+            } catch (err) {
+                recordActivity('chat', { ok: false, len: traceLen(parsed.message), ms: Date.now() - t0, err: err && err.message });
+                if (err instanceof ModelUnavailable) return send(res, 503, { error: err.message });
+                throw err;
+            }
+        }
+
         const idMatch = MEMORY_ID.exec(url.pathname);
         if (idMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
             const id = idMatch[1];
@@ -429,5 +449,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
     console.error(`🌉 F3IL memory HTTP bridge listening on ${HOST}:${PORT} (db=${DB_PATH})`);
+    console.error(`🧠 local agent: model ${CHAT_MODEL} at ${OLLAMA_URL}`);
     console.error(`🔐 auth required; token from ${TOKEN_SOURCE}${TOKEN_CREATED ? ' (newly generated)' : ''}`);
 });

@@ -140,3 +140,32 @@ button:disabled { opacity: 0.5; cursor: default; }
   main { padding: 16px 16px 48px; }
   .pair { grid-template-columns: 1fr; }
 }
+
+/* Ask F3IL — the local agent */
+.ask {
+  margin: 0 0 28px;
+  padding: 18px 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.actions .hint { margin: 0; }
+.ask label {
+  display: block; color: var(--muted); font-size: 11px;
+  text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px;
+}
+.ask textarea { font-family: inherit; font-size: 15px; }
+.section-title { margin: 0 0 12px; }
+
+.talk { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 10px; }
+.talk:empty { display: none; }
+.turn { padding: 10px 14px; border-left: 3px solid var(--line-strong); background: var(--bg); border-radius: 0 6px 6px 0; }
+.turn.theirs { border-left-color: var(--accent); }
+.who { margin: 0; color: var(--muted); font-size: 12px; font-family: var(--mono); }
+.said { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sources { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.sources summary { cursor: pointer; }
+.sources ol { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 4px; }
+.sources .ctx { color: var(--accent); font-family: var(--mono); font-size: 12px; }
+.turn-actions button { padding: 4px 10px; font-size: 13px; }

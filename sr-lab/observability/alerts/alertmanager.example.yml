@@ -8,8 +8,23 @@ route:
   group_wait: 30s        # collect alerts that fire together into one message
   group_interval: 5m
   repeat_interval: 12h   # remind twice a day while something stays broken
+  routes:
+    # Dead man's switch (f3il.heartbeat.rules.yml): ping the outside check
+    # every 5 minutes and never tell Telegram about it.
+    - receiver: heartbeat
+      matchers: [alertname="Watchdog"]
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 5m
 
 receivers:
+  # The ping address is read from a file next to this one (heartbeat-url,
+  # gitignored): one line, the check's ping URL. Anyone who has it can keep
+  # the check green, so treat it like a token.
+  - name: heartbeat
+    webhook_configs:
+      - url_file: /etc/alertmanager/heartbeat-url
+        send_resolved: false
   - name: telegram
     telegram_configs:
       - bot_token_file: /etc/alertmanager/telegram-bot-token
