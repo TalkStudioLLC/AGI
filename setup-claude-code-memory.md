@@ -48,7 +48,7 @@ Since you're using Claude Code for infrastructure work, create context files tha
 ```bash
 # Store session context
 echo "Session context from $(date)" > /mnt/c/Users/Tom/Documents/GitHub/AGI/claude-code-memory.txt
-echo "DNS: scapien.io, scapien.dev, auth.scapien.io, auth.scapien.dev" >> /mnt/c/Users/Tom/Documents/GitHub/AGI/claude-code-memory.txt
+echo "DNS: example.com, auth.example.com" >> /mnt/c/Users/Tom/Documents/GitHub/AGI/claude-code-memory.txt
 echo "Pod discussed: keycloak-6dccc9b5c7-6b885" >> /mnt/c/Users/Tom/Documents/GitHub/AGI/claude-code-memory.txt
 ```
 
