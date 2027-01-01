@@ -48,20 +48,10 @@ function memoryBlock(memories) {
 }
 
 /**
- * @param {{ search: Function }} manager  MemoryManager
- * @returns {{ reply, model, sources: [{n, id, context, timestamp, snippet}], recall_ms, model_ms }}
+ * One non-streamed request to the local model. Returns its text, or throws
+ * ModelUnavailable. Shared by the agent and by memory consolidation.
  */
-export async function answer(manager, { message, history = [] }, fetchImpl = fetch) {
-    const t0 = Date.now();
-    const memories = (await manager.search(message, null, RECALL_LIMIT)) || [];
-    const recallMs = Date.now() - t0;
-
-    const messages = [
-        { role: 'system', content: `${SYSTEM}\n\nRecalled memories:\n\n${memoryBlock(memories)}` },
-        ...history,
-        { role: 'user', content: message },
-    ];
-    const t1 = Date.now();
+export async function askModel(messages, fetchImpl = fetch) {
     let data;
     try {
         const res = await fetchImpl(`${OLLAMA_URL}/api/chat`, {
@@ -79,6 +69,25 @@ export async function answer(manager, { message, history = [] }, fetchImpl = fet
     }
     const reply = String(data?.message?.content ?? '').trim();
     if (!reply) throw new ModelUnavailable('the local model returned an empty answer');
+    return reply;
+}
+
+/**
+ * @param {{ search: Function }} manager  MemoryManager
+ * @returns {{ reply, model, sources: [{n, id, context, timestamp, snippet}], recall_ms, model_ms }}
+ */
+export async function answer(manager, { message, history = [] }, fetchImpl = fetch) {
+    const t0 = Date.now();
+    const memories = (await manager.search(message, null, RECALL_LIMIT)) || [];
+    const recallMs = Date.now() - t0;
+
+    const messages = [
+        { role: 'system', content: `${SYSTEM}\n\nRecalled memories:\n\n${memoryBlock(memories)}` },
+        ...history,
+        { role: 'user', content: message },
+    ];
+    const t1 = Date.now();
+    const reply = await askModel(messages, fetchImpl);
 
     return {
         reply,

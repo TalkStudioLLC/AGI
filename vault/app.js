@@ -15,6 +15,9 @@
     count: $('count'), listError: $('list-error'), list: $('list'), more: $('more'),
     row: $('row'),
     talk: $('talk'), askForm: $('ask-form'), askInput: $('ask-input'), askSend: $('ask-send'),
+    tidyDupes: $('tidy-dupes'), tidyRelated: $('tidy-related'), tidyStatus: $('tidy-status'),
+    tidyError: $('tidy-error'), groups: $('tidy-groups'), group: $('group'), member: $('member'),
+    archive: $('archive'), archiveSummary: $('archive-summary'), archiveError: $('archive-error'), archiveList: $('archive-list'),
     askClear: $('ask-clear'), askStatus: $('ask-status'), askError: $('ask-error'), turn: $('turn'),
   };
 
@@ -45,6 +48,7 @@
     sessionStorage.removeItem(KEY);
     els.list.replaceChildren();
     resetTalk();
+    resetTidy();
     show(els.vault, false); show(els.stats, false); show(els.lock, false);
     show(els.gate, true);
     fail(els.gateError, message);
@@ -274,6 +278,154 @@
   });
   els.askClear.addEventListener('click', resetTalk);
 
+  // ── Tidy up: duplicates, merging and combining (the /lifecycle routes).
+  // Every change here archives memories; none is deleted.
+  function resetTidy() {
+    els.groups.replaceChildren();
+    els.archiveList.replaceChildren();
+    els.archive.open = false;
+    els.tidyStatus.textContent = '';
+    fail(els.tidyError, '');
+    fail(els.archiveError, '');
+  }
+
+  function buildGroup(g, index) {
+    const li = els.group.content.firstElementChild.cloneNode(true);
+    const q = sel => li.querySelector(sel);
+    const error = q('.g-error');
+    const status = q('.g-status');
+    const form = q('.g-combine');
+    q('.g-title').textContent = `${g.size} memories, ${g.kind === 'exact' ? 'identical text' : 'alike'}` +
+      (g.size > g.memories.length ? ` (showing ${g.memories.length})` : '') +
+      (g.numbers_differ ? ' — the numbers or dates differ, so these may be separate records' : '');
+    li.classList.toggle('caution', Boolean(g.numbers_differ));
+    const members = g.memories.map(m => {
+      const row = els.member.content.firstElementChild.cloneNode(true);
+      row.querySelector('.ctx').textContent = m.context || 'no context';
+      const time = row.querySelector('time');
+      time.textContent = when(m.timestamp);
+      time.dateTime = m.timestamp || '';
+      row.querySelector('.m-sim').textContent = m.id === g.keep ? 'fullest text' : `${Math.round(m.similarity * 100)}% alike`;
+      row.querySelector('.content').textContent = m.content;
+      const keep = row.querySelector('.m-keep');
+      keep.name = `keep-${index}`;
+      keep.checked = m.id === g.keep;
+      q('.g-members').append(row);
+      return { id: m.id, use: row.querySelector('.m-use'), keep };
+    });
+    const busy = on => { for (const el of li.querySelectorAll('button, input, textarea')) el.disabled = on; };
+    const chosen = () => members.filter(m => m.use.checked);
+
+    async function run(work) {
+      fail(error, '');
+      busy(true);
+      try {
+        await work();
+      } catch (err) {
+        if (err instanceof AuthError) lock(err.message); else fail(error, err.message);
+      } finally {
+        busy(false);
+        status.textContent = '';
+      }
+    }
+    function done(message) {
+      li.replaceChildren(Object.assign(document.createElement('p'), { className: 'hint', textContent: message }));
+      load(true);
+      loadArchive();
+    }
+
+    q('.g-merge').addEventListener('click', () => run(async () => {
+      const picked = chosen();
+      const keeper = picked.find(m => m.keep.checked);
+      if (!keeper) throw new Error('Pick the memory to keep, and include it.');
+      if (picked.length < 2) throw new Error('Include at least two memories.');
+      const remove = picked.filter(m => m !== keeper).map(m => m.id);
+      await api('/lifecycle/merge', { method: 'POST', body: JSON.stringify({ keep: keeper.id, remove }) });
+      done(`Kept one memory and archived ${remove.length}.`);
+    }));
+
+    q('.g-propose').addEventListener('click', () => run(async () => {
+      const ids = chosen().map(m => m.id);
+      if (ids.length < 2) throw new Error('Include at least two memories.');
+      status.textContent = 'Asking the local model…';
+      const data = await api('/lifecycle/propose', { method: 'POST', body: JSON.stringify({ ids }) });
+      q('.g-text').value = data.content;
+      q('.g-model').textContent = `Written by ${data.model} in ${(data.model_ms / 1000).toFixed(1)} s. Check it against the memories above before saving.` +
+        (data.cut_short.length ? ' One or more long memories were cut short for the model, so compare carefully.' : '');
+      form.dataset.ids = JSON.stringify(ids);
+      show(form, true);
+      show(q('.g-actions'), false);
+    }));
+
+    q('.g-cancel').addEventListener('click', () => { show(form, false); show(q('.g-actions'), true); fail(error, ''); });
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      run(async () => {
+        const ids = JSON.parse(form.dataset.ids);
+        await api('/lifecycle/consolidate', { method: 'POST', body: JSON.stringify({ ids, content: q('.g-text').value }) });
+        done(`Saved one combined memory and archived ${ids.length}.`);
+      });
+    });
+    return li;
+  }
+
+  async function findGroups(threshold, label) {
+    fail(els.tidyError, '');
+    els.tidyStatus.textContent = 'Looking…';
+    els.tidyDupes.disabled = els.tidyRelated.disabled = true;
+    try {
+      const data = await api(`/lifecycle/duplicates?threshold=${threshold}`);
+      els.groups.replaceChildren(...data.groups.map(buildGroup));
+      els.tidyStatus.textContent = data.groups.length
+        ? `${data.groups.length} ${data.groups.length === 1 ? 'group' : 'groups'} of ${label} memories among ${data.scanned}.`
+        : `No ${label} memories among ${data.scanned}.`;
+    } catch (err) {
+      els.tidyStatus.textContent = '';
+      if (err instanceof AuthError) lock(err.message); else fail(els.tidyError, err.message);
+    } finally {
+      els.tidyDupes.disabled = els.tidyRelated.disabled = false;
+    }
+  }
+
+  async function loadArchive() {
+    fail(els.archiveError, '');
+    try {
+      const data = await api('/lifecycle/archive?limit=100');
+      els.archiveSummary.textContent = `Archive (${data.total})`;
+      els.archiveList.replaceChildren(...data.archived.map(m => {
+        const li = document.createElement('li');
+        li.className = 'mem';
+        const meta = Object.assign(document.createElement('div'), { className: 'meta' });
+        const ctx = Object.assign(document.createElement('span'), { className: 'ctx', textContent: m.context || 'no context' });
+        const why = document.createElement('span');
+        why.textContent = `${m.reason === 'duplicate' ? 'merged as a duplicate' : 'combined'} ${when(m.archived_at)}`;
+        meta.append(ctx, why);
+        const content = Object.assign(document.createElement('p'), { className: 'content clamped', textContent: m.content });
+        const button = Object.assign(document.createElement('button'), { type: 'button', className: 'ghost', textContent: 'Restore' });
+        const actions = Object.assign(document.createElement('div'), { className: 'actions row-actions' });
+        actions.append(button);
+        button.addEventListener('click', async () => {
+          button.disabled = true;
+          try {
+            await api('/lifecycle/restore', { method: 'POST', body: JSON.stringify({ id: m.id }) });
+            await loadArchive();
+            load(true);
+          } catch (err) {
+            button.disabled = false;
+            if (err instanceof AuthError) lock(err.message); else fail(els.archiveError, err.message);
+          }
+        });
+        li.append(meta, content, actions);
+        return li;
+      }));
+    } catch (err) {
+      if (err instanceof AuthError) lock(err.message); else fail(els.archiveError, err.message);
+    }
+  }
+
+  els.tidyDupes.addEventListener('click', () => findGroups(0.92, 'duplicate'));
+  els.tidyRelated.addEventListener('click', () => findGroups(0.78, 'related'));
+
   function describe() {
     const shown = els.list.children.length;
     els.count.textContent = total === 0 ? 'No memories match.' : `Showing ${shown} of ${total}`;
@@ -321,6 +473,7 @@
     show(els.gate, false);
     show(els.vault, true); show(els.stats, true); show(els.lock, true);
     await load(true);
+    if (token) loadArchive();
   }
 
   els.gateForm.addEventListener('submit', async e => {
