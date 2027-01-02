@@ -29,6 +29,16 @@
  *   PATCH  /memories/:id  { content?, context?, type?, emotional_weight?, confidence?, tags?, never_backup? }  (auth)
  *   DELETE /memories/:id                                                                  (auth)
  *
+ * Upkeep (src/memory/lifecycle.js) — find duplicates, merge them, combine related
+ * memories with the local model. Nothing is deleted: replaced memories move to
+ * an archive table and can be restored.
+ *   GET  /lifecycle/duplicates?threshold=0.92          groups of alike memories (reads only)   (auth)
+ *   POST /lifecycle/merge        { keep, remove: [ids] }                                       (auth)
+ *   POST /lifecycle/propose      { ids }                the model's combined text; changes nothing (auth)
+ *   POST /lifecycle/consolidate  { ids, content, context? }                                    (auth)
+ *   GET  /lifecycle/archive?limit=&offset=                                                     (auth)
+ *   POST /lifecycle/restore      { id }                                                        (auth)
+ *
  * Auth: every endpoint except /health needs `Authorization: Bearer <token>`
  * (see src/utils/auth.js). The listener binds to 127.0.0.1 unless
  * MEMORY_HTTP_HOST says otherwise (the container sets 0.0.0.0 and compose
@@ -47,6 +57,8 @@ import { fileURLToPath } from 'node:url';
 import { MemoryManager } from './src/memory/manager.js';
 import { loadToken, isAuthorized } from './src/utils/auth.js';
 import { answer, parseChat, ModelUnavailable, CHAT_MODEL, OLLAMA_URL } from './src/agent/chat.js';
+import { findDuplicates, merge, propose, consolidate, listArchive, restore, ensureArchive, archiveCounts,
+         LifecycleError, DEFAULT_THRESHOLD } from './src/memory/lifecycle.js';
 import { CONTEXT as DRONE_CONTEXT, TRACKED_FIELDS, currentFleet, isMissing } from './src/drones/registry.js';
 
 const PORT = parseInt(process.env.MEMORY_HTTP_PORT || '4300', 10);
@@ -155,7 +167,7 @@ async function buildMetrics() {
     // Seed every known tool at 0 so counters are always present — otherwise a
     // tool with no calls yet is absent from the scrape and Grafana keeps
     // showing its last non-null value (a stale count) instead of 0.
-    const KNOWN_TOOLS = ['recall', 'remember', 'reason', 'reflect', 'assess_confidence', 'revise', 'forget', 'chat'];
+    const KNOWN_TOOLS = ['recall', 'remember', 'reason', 'reflect', 'assess_confidence', 'revise', 'forget', 'chat', 'merge', 'consolidate', 'restore'];
     // `src` separates F3!L's own Claude Desktop tool calls ("desktop": the MCP
     // tracer writes no src) from calls that came through this bridge
     // ("bridge": the SR-lab backend, or a test). Without it a smoke test is
@@ -206,6 +218,11 @@ async function buildMetrics() {
     L.push('# HELP f3il_memories_never_backup Memories flagged "never back up" in the vault');
     L.push('# TYPE f3il_memories_never_backup gauge');
     L.push(`f3il_memories_never_backup ${flagged}`);
+    L.push('# HELP f3il_memories_archived Memories moved to the archive by upkeep, by reason');
+    L.push('# TYPE f3il_memories_archived gauge');
+    const archivedBy = new Map([['duplicate', 0], ['consolidated', 0]]);
+    for (const r of await archiveCounts(manager)) archivedBy.set(r.reason, r.count);
+    for (const [reason, n] of archivedBy) L.push(`f3il_memories_archived{reason="${reason}"} ${n}`);
     // Backups (Phase 1). 0 = never run, so "no restore test in 30 days" and
     // "never tested" both alert on the same expression.
     const drill = await readStatus('.f3il-restore-drill.json');
@@ -269,6 +286,7 @@ await manager.initialize();
 // Tolerate the occasional lock from the Claude Desktop stdio server sharing
 // this file — wait rather than error out.
 try { await manager.runQuery('PRAGMA busy_timeout = 5000'); } catch { /* non-fatal */ }
+await ensureArchive(manager);
 
 function send(res, code, body) {
     const payload = JSON.stringify(body);
@@ -407,6 +425,46 @@ const server = http.createServer(async (req, res) => {
                 if (err instanceof ModelUnavailable) return send(res, 503, { error: err.message });
                 throw err;
             }
+        }
+
+        // Upkeep. Every change moves memories to the archive; none is deleted.
+        if (url.pathname.startsWith('/lifecycle/')) {
+            const action = url.pathname.slice('/lifecycle/'.length);
+            const t0 = Date.now();
+            if (req.method === 'GET' && action === 'duplicates') {
+                const raw = url.searchParams.get('threshold');
+                const threshold = raw == null ? DEFAULT_THRESHOLD : Number(raw);
+                if (!(threshold >= 0.5 && threshold <= 1)) return send(res, 400, { error: 'threshold must be between 0.5 and 1' });
+                return send(res, 200, { ok: true, ...(await findDuplicates(manager, { threshold })) });
+            }
+            if (req.method === 'GET' && action === 'archive') {
+                const int = (name, dflt, max) => {
+                    const n = parseInt(url.searchParams.get(name) ?? '', 10);
+                    return Number.isFinite(n) && n >= 0 ? Math.min(n, max) : dflt;
+                };
+                return send(res, 200, { ok: true, ...(await listArchive(manager, {
+                    limit: Math.max(1, int('limit', 50, 200)), offset: int('offset', 0, 1_000_000) })) });
+            }
+            const writes = { merge: ['merge', merge], consolidate: ['consolidate', consolidate], restore: ['restore', restore] };
+            if (req.method === 'POST' && (writes[action] || action === 'propose')) {
+                let body;
+                try { body = await readJson(req); } catch { return send(res, 400, { error: 'body must be JSON' }); }
+                if (!body || typeof body !== 'object') return send(res, 400, { error: 'body must be a JSON object' });
+                try {
+                    if (action === 'propose') return send(res, 200, { ok: true, ...(await propose(manager, body)) });
+                    const [tool, run] = writes[action];
+                    const out = await run(manager, body);
+                    // Ids and counts only: the trace never holds memory text.
+                    recordActivity(tool, { id: out.kept ?? out.id, out: out.archived ? out.archived.length : 1, ms: Date.now() - t0 });
+                    return send(res, 200, { ok: true, ...out });
+                } catch (err) {
+                    if (err instanceof LifecycleError) return send(res, 400, { error: err.message });
+                    if (err instanceof ModelUnavailable) return send(res, 503, { error: err.message });
+                    if (writes[action]) recordActivity(writes[action][0], { ok: false, ms: Date.now() - t0, err: err && err.message });
+                    throw err;
+                }
+            }
+            return send(res, 404, { error: 'not found' });
         }
 
         const idMatch = MEMORY_ID.exec(url.pathname);

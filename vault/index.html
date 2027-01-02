@@ -49,6 +49,23 @@
       <p class="error" id="ask-error" role="alert" hidden></p>
     </section>
 
+    <section class="tidy" aria-labelledby="tidy-title">
+      <h2 id="tidy-title" class="section-title">Tidy up</h2>
+      <p class="hint">Find memories that repeat each other. You choose what to keep. Nothing is deleted: a memory that is merged or combined moves to the archive below and can be restored.</p>
+      <div class="actions">
+        <button type="button" class="ghost" id="tidy-dupes">Find duplicates</button>
+        <button type="button" class="ghost" id="tidy-related">Find related</button>
+        <span class="hint" id="tidy-status" role="status"></span>
+      </div>
+      <p class="error" id="tidy-error" role="alert" hidden></p>
+      <ol class="groups" id="tidy-groups"></ol>
+      <details class="archive" id="archive">
+        <summary id="archive-summary">Archive</summary>
+        <p class="error" id="archive-error" role="alert" hidden></p>
+        <ol class="list" id="archive-list"></ol>
+      </details>
+    </section>
+
     <h2 class="section-title">Memories</h2>
     <p class="notice" id="flag-notice">
       Backups do not honour "never back up" yet. A flagged memory is still included in the R2 replica and in sealed snapshots until that part of Phase 2 is built.
@@ -115,6 +132,40 @@
         <button type="button" class="ghost a-keep">Keep</button>
       </span>
     </div>
+  </li>
+</template>
+
+<template id="group">
+  <li class="group">
+    <p class="g-title"></p>
+    <ol class="g-members"></ol>
+    <form class="g-combine" hidden autocomplete="off">
+      <label><span>Combined memory (edit before saving)</span><textarea class="g-text" rows="8" required></textarea></label>
+      <p class="hint g-model"></p>
+      <div class="actions">
+        <button type="submit">Save combined memory</button>
+        <button type="button" class="ghost g-cancel">Cancel</button>
+      </div>
+    </form>
+    <p class="error g-error" role="alert" hidden></p>
+    <div class="actions g-actions">
+      <button type="button" class="ghost g-merge">Keep one, archive the rest</button>
+      <button type="button" class="ghost g-propose">Combine with the local model</button>
+      <span class="hint g-status" role="status"></span>
+    </div>
+  </li>
+</template>
+
+<template id="member">
+  <li class="member">
+    <div class="meta">
+      <label class="pick"><input type="checkbox" class="m-use" checked> <span>Include</span></label>
+      <label class="pick"><input type="radio" class="m-keep"> <span>Keep this one</span></label>
+      <span class="ctx"></span>
+      <time></time>
+      <span class="m-sim"></span>
+    </div>
+    <p class="content clamped"></p>
   </li>
 </template>
 

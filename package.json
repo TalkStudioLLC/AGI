@@ -23,6 +23,7 @@
     "test:vault": "node tests/phase2-vault.js",
     "test:drones": "node tests/drone-registry.js",
     "test:agent": "node tests/local-agent.js",
+    "test:lifecycle": "node tests/memory-lifecycle.js",
     "vault:dev": "node scripts/vault-dev.js",
     "drone:register": "node scripts/register-drone.js",
     "scrub:activity": "node scripts/scrub-activity-log.js",

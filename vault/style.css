@@ -169,3 +169,20 @@ button:disabled { opacity: 0.5; cursor: default; }
 .sources ol { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 4px; }
 .sources .ctx { color: var(--accent); font-family: var(--mono); font-size: 12px; }
 .turn-actions button { padding: 4px 10px; font-size: 13px; }
+
+/* Tidy up: duplicate groups and the archive */
+.tidy { margin-bottom: 28px; }
+.groups { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 12px; }
+.group { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 6px; padding: 12px 14px; }
+.g-title { margin: 0 0 8px; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+.g-members { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.member { border-top: 1px solid var(--line); padding-top: 10px; }
+.member:first-child { border-top: 0; padding-top: 0; }
+.pick { display: inline-flex; align-items: center; gap: 6px; color: var(--text); text-transform: none; letter-spacing: 0; }
+.pick input { width: auto; }
+.g-combine { display: grid; gap: 10px; margin-top: 12px; }
+.archive { margin-top: 16px; }
+.archive summary { cursor: pointer; color: var(--muted); font-family: var(--mono); font-size: 13px; }
+.archive .list { margin-top: 10px; }
+.group.caution { border-left-color: var(--warn); }
+.group.caution .g-title { color: var(--warn); }

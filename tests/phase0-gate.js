@@ -63,6 +63,12 @@ try {
         ['DELETE', '/memories/some-id'],
         // Local agent.
         ['POST', '/chat', JSON.stringify({ message: 'hello' })],
+        // Memory upkeep.
+        ['GET', '/lifecycle/duplicates'], ['GET', '/lifecycle/archive'],
+        ['POST', '/lifecycle/merge', JSON.stringify({ keep: 'a', remove: ['b'] })],
+        ['POST', '/lifecycle/propose', JSON.stringify({ ids: ['a', 'b'] })],
+        ['POST', '/lifecycle/consolidate', JSON.stringify({ ids: ['a', 'b'], content: 'x' })],
+        ['POST', '/lifecycle/restore', JSON.stringify({ id: 'a' })],
     ];
     for (const [method, path, body] of bridgeRoutes) {
         const label = `bridge ${method} ${path.split('?')[0]}`;
